@@ -1,0 +1,6 @@
+.build/
+build/
+.build-log.txt
+.swiftpm/
+CLAUDE.md
+.DS_Store

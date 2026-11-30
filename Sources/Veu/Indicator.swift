@@ -1,0 +1,484 @@
+import AppKit
+import SwiftUI
+
+/// What you see while dictating. On a screen with a notch it grows out of the notch
+/// (like boringNotch); elsewhere it's a small glass pill under the menu bar.
+/// It exists only while Veu is busy, and is marked so Mission Control ignores it.
+final class Indicator {
+    enum State: Equatable { case listening, handsFree, command, writing, message(String), result(String) }
+
+    let model = IndicatorModel()
+    private var panel: NSPanel?
+    private var timer: Timer?
+    private var hideWork: DispatchWorkItem?
+    var levelSource: () -> Float = { 0 }
+
+    var onPauseToggle: () -> Void {
+        get { model.onPauseToggle }
+        set { model.onPauseToggle = newValue }
+    }
+    var onStop: () -> Void {
+        get { model.onStop }
+        set { model.onStop = newValue }
+    }
+    var onCopy: () -> Void {
+        get { model.onCopy }
+        set { model.onCopy = newValue }
+    }
+
+    /// Shows text that had nowhere to go, with a Copy button, for a few seconds.
+    func offer(_ text: String, seconds: Double = 8) {
+        show(.result(text))
+        let work = DispatchWorkItem { [weak self] in self?.hide() }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    func show(_ state: State) {
+        hideWork?.cancel()
+        let wasHidden = panel?.isVisible != true
+        if wasHidden {
+            model.startedAt = Date()
+            model.pausedTotal = 0
+            model.pausedAt = nil
+        }
+        let panel = self.panel ?? makePanel()
+        self.panel = panel
+        if wasHidden {
+            layout(panel)
+            model.open = false
+            panel.orderFrontRegardless()
+            DispatchQueue.main.async {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { self.model.open = true }
+            }
+        }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.state = state }
+        // Buttons are clickable only while the hands-free controls are showing.
+        if case .result = state { panel.ignoresMouseEvents = false } else { panel.ignoresMouseEvents = state != .handsFree }
+
+        timer?.invalidate()
+        timer = nil
+        if state == .listening || state == .handsFree || state == .command {
+            timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                self.model.push(self.model.paused ? 0 : self.levelSource())
+            }
+        }
+    }
+
+    func setPaused(_ paused: Bool) {
+        if paused, model.pausedAt == nil { model.pausedAt = Date() }
+        if !paused, let at = model.pausedAt {
+            model.pausedTotal += Date().timeIntervalSince(at)
+            model.pausedAt = nil
+        }
+        withAnimation(.easeOut(duration: 0.2)) { model.paused = paused }
+    }
+
+    /// Shows a short message, then hides.
+    func flash(_ text: String, seconds: Double = 1.6) {
+        show(.message(text))
+        let work = DispatchWorkItem { [weak self] in self?.hide() }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    func hide() {
+        timer?.invalidate()
+        timer = nil
+        guard let panel, panel.isVisible else { return }
+        withAnimation(.easeIn(duration: 0.18)) { model.open = false }
+        let work = DispatchWorkItem { [weak self] in
+            panel.orderOut(nil)
+            self?.model.reset()
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isFloatingPanel = true
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)  // above the menu bar and boringNotch
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = true
+        // .stationary + .ignoresCycle keep it out of Mission Control and window lists.
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        panel.contentView = ClickThroughHostingView(rootView: IndicatorView(model: model))
+        return panel
+    }
+
+    /// Picks the screen you're working on and sizes the panel around its notch (if it has one).
+    private func layout(_ panel: NSPanel) {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens[0]
+        let inset = screen.safeAreaInsets.top
+        if Prefs.shared.placement == .automatic, inset > 0,
+           let left = screen.auxiliaryTopLeftArea?.width, let right = screen.auxiliaryTopRightArea?.width {
+            model.notch = CGSize(width: screen.frame.width - left - right, height: inset)
+        } else {
+            model.notch = nil
+        }
+        let size = model.panelSize
+        let y = model.notch != nil ? screen.frame.maxY - size.height : screen.visibleFrame.maxY - size.height - 4
+        panel.setFrame(NSRect(x: screen.frame.midX - size.width / 2, y: y, width: size.width, height: size.height),
+                       display: true)
+    }
+}
+
+/// Lets the pause/stop buttons work on the first click without taking focus from your app.
+final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class IndicatorModel: ObservableObject {
+    @Published var state: Indicator.State = .listening
+    @Published var open = false
+    @Published var paused = false
+    /// Smoothed loudness, 0...1.
+    @Published var level: CGFloat = 0
+    /// The physical notch, or nil on screens without one.
+    @Published var notch: CGSize?
+
+    var startedAt = Date()
+    var pausedTotal: TimeInterval = 0
+    var pausedAt: Date?
+    var onPauseToggle: () -> Void = {}
+    var onStop: () -> Void = {}
+    var onCopy: () -> Void = {}
+
+    static let side: CGFloat = 78       // width of each "ear" next to the notch
+    static let controlsHeight: CGFloat = 44
+
+    var panelSize: CGSize {
+        if let notch {
+            return CGSize(width: notch.width + 2 * Self.side + 40, height: notch.height + Self.controlsHeight + 20)
+        }
+        return CGSize(width: 250, height: 100)
+    }
+
+    func elapsed(at date: Date) -> TimeInterval {
+        let pausedNow = pausedAt.map { date.timeIntervalSince($0) } ?? 0
+        return max(0, date.timeIntervalSince(startedAt) - pausedTotal - pausedNow)
+    }
+
+    func push(_ value: Float) {
+        let target = CGFloat(min(1, max(0, value)))
+        // Rise fast, fall slowly, so the bars feel alive but calm.
+        level = target > level ? level + (target - level) * 0.6 : level + (target - level) * 0.15
+    }
+
+    func reset() {
+        level = 0
+        paused = false
+        state = .listening
+    }
+}
+
+/// Brand colours, same as the app icon.
+enum Brand {
+    static let red = Color(red: 0.93, green: 0.20, blue: 0.16)
+    static let gold = Color(red: 1.00, green: 0.80, blue: 0.25)
+}
+
+struct IndicatorView: View {
+    @ObservedObject var model: IndicatorModel
+
+    var body: some View {
+        Group {
+            if let notch = model.notch { notchBody(notch) } else { pillBody }
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    // MARK: Notch version
+
+    private var showsSecondRow: Bool {
+        switch model.state {
+        case .handsFree, .message, .result: return true
+        default: return false
+        }
+    }
+
+    private func notchBody(_ notch: CGSize) -> some View {
+        let side = IndicatorModel.side
+        let width = model.open ? notch.width + 2 * side : notch.width
+        let height = model.open ? notch.height + (showsSecondRow ? IndicatorModel.controlsHeight : 0) : notch.height
+        return VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                NotchShape(topCornerRadius: 8, bottomCornerRadius: showsSecondRow ? 22 : 14)
+                    .fill(Color.black)
+                    .frame(width: width + 16, height: height)
+                    .shadow(color: .black.opacity(model.open ? 0.35 : 0), radius: 10, y: 4)
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        bars.frame(width: side, alignment: .center)
+                        Spacer(minLength: notch.width)
+                        rightSide.frame(width: side, alignment: .center)
+                    }
+                    .frame(width: notch.width + 2 * side, height: notch.height)
+                    if showsSecondRow { secondRow.frame(height: IndicatorModel.controlsHeight) }
+                }
+                .opacity(model.open ? 1 : 0)
+            }
+            .frame(width: width + 16, height: height, alignment: .top)
+            .clipped()
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    @ViewBuilder private var rightSide: some View {
+        switch model.state {
+        case .listening, .handsFree:
+            timerText
+        case .command:
+            Image(systemName: "sparkles").font(.system(size: 13, weight: .semibold)).foregroundStyle(Brand.gold)
+        case .writing:
+            Image(systemName: "text.cursor").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                .symbolEffect(.pulse)
+        case .result:
+            Image(systemName: "text.quote").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+        case .message:
+            Image(systemName: "info.circle").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+        }
+    }
+
+    @ViewBuilder private var secondRow: some View {
+        switch model.state {
+        case .handsFree:
+            HStack(spacing: 10) {
+                Text(model.paused ? "Paused" : "Listening")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                ControlButton(symbol: model.paused ? "play.fill" : "pause.fill",
+                              help: model.paused ? "Resume" : "Pause", tint: .white.opacity(0.16)) { model.onPauseToggle() }
+                ControlButton(symbol: "stop.fill", help: "Stop and write", tint: Brand.red) { model.onStop() }
+            }
+            .padding(.horizontal, 22)
+        case .message(let text):
+            Text(text)
+                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.9))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .padding(.horizontal, 18)
+        case .result(let text):
+            HStack(spacing: 10) {
+                Text(text)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CopyButton { model.onCopy() }
+            }
+            .padding(.leading, 22).padding(.trailing, 16)
+        default:
+            EmptyView()
+        }
+    }
+
+    private var timerText: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+            let s = Int(model.elapsed(at: context.date))
+            HStack(spacing: 5) {
+                Circle().fill(model.paused ? Color.white.opacity(0.4) : Brand.red).frame(width: 6, height: 6)
+                Text(String(format: "%d:%02d", s / 60, s % 60))
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+        }
+    }
+
+    // MARK: Pill version (screens without a notch)
+
+    private var pillBody: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 10) {
+                bars
+                Text(pillLabel)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                if model.state == .listening || model.state == .handsFree { timerText }
+            }
+            if case .result = model.state { CopyButton { model.onCopy() } }
+            if model.state == .handsFree {
+                HStack(spacing: 8) {
+                    ControlButton(symbol: model.paused ? "play.fill" : "pause.fill", help: "Pause",
+                                  tint: .white.opacity(0.16)) { model.onPauseToggle() }
+                    ControlButton(symbol: "stop.fill", help: "Stop and write", tint: Brand.red) { model.onStop() }
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 9)
+        .background {
+            RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.black.opacity(0.78))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.1)))
+                .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
+        }
+        .scaleEffect(model.open ? 1 : 0.85)
+        .opacity(model.open ? 1 : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 4)
+    }
+
+    private var pillLabel: String {
+        switch model.state {
+        case .listening, .handsFree: return model.paused ? "Paused" : "Listening"
+        case .command: return "Command"
+        case .writing: return "Writing…"
+        case .message(let text), .result(let text): return text
+        }
+    }
+
+    // MARK: The four bars (same as the icon)
+
+    private var bars: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isMoving)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 3) {
+                ForEach(0..<4, id: \.self) { i in
+                    Capsule().fill(barColor).frame(width: 3.5, height: barHeight(i, t: t))
+                }
+            }
+            .frame(width: 24, height: 18)
+        }
+    }
+
+    private var isMoving: Bool {
+        switch model.state {
+        case .message, .result: return false
+        default: break
+        }
+        return !model.paused
+    }
+
+    private var barColor: Color {
+        switch model.state {
+        case .command: return Brand.gold
+        case .message, .result: return .white.opacity(0.45)
+        default: return model.paused ? .white.opacity(0.45) : Brand.red
+        }
+    }
+
+    private static let shape: [CGFloat] = [0.55, 1.0, 0.78, 0.42]
+
+    private func barHeight(_ i: Int, t: TimeInterval) -> CGFloat {
+        let base = Self.shape[i]
+        if model.paused { return 18 * base * 0.35 }
+        switch model.state {
+        case .listening, .handsFree, .command:
+            let wobble = 0.85 + 0.15 * sin(t * 9 + Double(i) * 1.7)
+            return max(4, 18 * base * (0.38 + 0.62 * model.level) * wobble)
+        case .writing:
+            return max(3.5, 18 * base * (0.4 + 0.6 * (1 + sin(t * 5 - Double(i) * 0.9)) / 2))
+        case .message, .result:
+            return 18 * base * 0.35
+        }
+    }
+}
+
+/// "Copy" button for text that had nowhere to go.
+struct CopyButton: View {
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Label("Copy", systemImage: "doc.on.doc")
+                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11).frame(height: 26)
+                .background(Capsule().fill(Brand.red).brightness(hover ? 0.1 : 0))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hover = $0 }
+    }
+}
+
+/// Round pause/stop button for the notch.
+struct ControlButton: View {
+    let symbol: String
+    let help: String
+    let tint: Color
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 26)
+                .background(Capsule().fill(tint).brightness(hover ? 0.12 : 0))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .onHover { hover = $0 }
+    }
+}
+
+/// The black shape that hangs from the top of the screen: a rounded rectangle whose top
+/// corners flare outwards ("ears") so it melts into the menu bar.
+struct NotchShape: Shape {
+    var topCornerRadius: CGFloat
+    var bottomCornerRadius: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(topCornerRadius, bottomCornerRadius) }
+        set { topCornerRadius = newValue.first; bottomCornerRadius = newValue.second }
+    }
+
+    func path(in r: CGRect) -> Path {
+        let ear = topCornerRadius
+        // The body sits `ear` in from each side; the ears fill the gap at the top.
+        let body = CGRect(x: r.minX + ear, y: r.minY, width: r.width - 2 * ear, height: r.height)
+        var p = Path(roundedRect: body, cornerRadii: RectangleCornerRadii(
+            topLeading: 0, bottomLeading: bottomCornerRadius, bottomTrailing: bottomCornerRadius, topTrailing: 0),
+            style: .continuous)
+        for (edge, inward) in [(r.minX, ear), (r.maxX, -ear)] {
+            var e = Path()
+            e.move(to: CGPoint(x: edge, y: r.minY))
+            e.addLine(to: CGPoint(x: edge + inward, y: r.minY))
+            e.addLine(to: CGPoint(x: edge + inward, y: r.minY + ear))
+            e.addArc(center: CGPoint(x: edge, y: r.minY + ear), radius: ear,
+                     startAngle: .degrees(inward > 0 ? 0 : 180), endAngle: .degrees(-90), clockwise: inward > 0)
+            e.closeSubpath()
+            p.addPath(e)
+        }
+        return p
+    }
+}
+
+/// The menu-bar icon: the same four bars, drawn small. Red while you're recording.
+enum MenuIcon {
+    static func image(recording: Bool) -> NSImage {
+        let size = NSSize(width: 18, height: 16)
+        let heights: [CGFloat] = [0.50, 1.0, 0.74, 0.38]
+        let image = NSImage(size: size, flipped: false) { rect in
+            let color: NSColor = recording ? NSColor(srgbRed: 0.88, green: 0.16, blue: 0.14, alpha: 1) : .black
+            color.setFill()
+            let barWidth: CGFloat = 2.6
+            let gap: CGFloat = 1.9
+            let total = 4 * barWidth + 3 * gap
+            var x = (rect.width - total) / 2
+            for h in heights {
+                let height = max(barWidth, h * 13)
+                let bar = NSRect(x: x, y: (rect.height - height) / 2, width: barWidth, height: height)
+                NSBezierPath(roundedRect: bar, xRadius: barWidth / 2, yRadius: barWidth / 2).fill()
+                x += barWidth + gap
+            }
+            return true
+        }
+        image.isTemplate = !recording
+        image.accessibilityDescription = "Veu"
+        return image
+    }
+}

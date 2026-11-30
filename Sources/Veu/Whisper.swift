@@ -1,0 +1,149 @@
+import CWhisper
+import Foundation
+
+/// Keeps one whisper.cpp model loaded and runs transcriptions one at a time.
+final class Whisper {
+    private var context: OpaquePointer?
+    private let queue = DispatchQueue(label: "veu.whisper", qos: .userInitiated)
+
+    /// Loaded, or loading right now. Work queued after a load waits for it,
+    /// so a dictation can start while the model is still coming in.
+    private(set) var isLoadedOrLoading = false
+
+    /// Loads the model in the background. Calls `done` on the main thread.
+    func load(path: String, done: @escaping (Bool) -> Void) {
+        isLoadedOrLoading = true
+        queue.async {
+            let start = Date()
+            // Silence whisper.cpp's chatty logging.
+            whisper_log_set({ _, _, _ in }, nil)
+            ggml_log_set({ _, _, _ in }, nil)
+            // ggml keeps Metal (graphics chip) and CPU code in add-on files: inside the app
+            // when it's bundled, otherwise in Homebrew's folder.
+            Whisper.loadBackendsOnce()
+            var params = whisper_context_default_params()
+            params.use_gpu = true
+            params.flash_attn = true
+            self.context = whisper_init_from_file_with_params(path, params)
+            let ok = self.context != nil
+            if ok { self.warmUp() }
+            Log.write("model load ok=\(ok) in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+            DispatchQueue.main.async {
+                if !ok { self.isLoadedOrLoading = false }
+                done(ok)
+            }
+        }
+    }
+
+    /// Frees the model's memory (about 1.6 GB). With `wait`, returns only once it's done;
+    /// that's needed before the app exits, or Metal aborts on exit.
+    func unload(wait: Bool = false) {
+        isLoadedOrLoading = false
+        let work = {
+            if let context = self.context {
+                whisper_free(context)
+                Log.write("model unloaded to free memory")
+            }
+            self.context = nil
+        }
+        if wait { queue.sync(execute: work) } else { queue.async(execute: work) }
+    }
+
+    /// Runs one second of silence through the model so the first real dictation is fast.
+    private func warmUp() {
+        let silence = [Float](repeating: 0, count: 16_000)
+        _ = run(samples: silence, language: "en", prompt: nil)
+    }
+
+    private static var backendsLoaded = false
+    private static func loadBackendsOnce() {
+        guard !backendsLoaded else { return }
+        backendsLoaded = true
+        if let frameworks = Bundle.main.privateFrameworksPath,
+           FileManager.default.fileExists(atPath: frameworks + "/libggml-metal.so") {
+            ggml_backend_load_all_from_path(frameworks)
+        } else {
+            ggml_backend_load_all()
+        }
+    }
+
+    /// Transcribes 16 kHz mono samples. `language` is a code or "auto"; with "auto",
+    /// Whisper picks the most likely of `candidates`. Calls `done` on the main thread.
+    func transcribe(samples: [Float], language: String, candidates: [String] = ["en"], prompt: String?,
+                    done: @escaping (_ text: String, _ language: String) -> Void) {
+        queue.async {
+            let start = Date()
+            let result = self.run(samples: samples, language: language, candidates: candidates, prompt: prompt)
+            Log.write("transcribed \(samples.count / 16) ms of audio in \(Int(Date().timeIntervalSince(start) * 1000)) ms, lang=\(result.1), chars=\(result.0.count)")
+            DispatchQueue.main.async { done(result.0, result.1) }
+        }
+    }
+
+    private var threads: Int32 { Int32(max(1, min(8, ProcessInfo.processInfo.activeProcessorCount - 2))) }
+
+    /// Must run on `queue`. Returns the most likely of `candidates`. Whisper on its own
+    /// often hears Catalan as Spanish or Portuguese, so we only let it pick from the
+    /// languages you speak.
+    private func detectLanguage(_ samples: [Float], candidates: [String]) -> String {
+        guard let context else { return "en" }
+        if candidates.count == 1 { return candidates[0] }
+        let ok = samples.withUnsafeBufferPointer { buffer in
+            whisper_pcm_to_mel(context, buffer.baseAddress, Int32(buffer.count), threads)
+        }
+        guard ok == 0 else { return "en" }
+        var probs = [Float](repeating: 0, count: Int(whisper_lang_max_id()) + 1)
+        guard whisper_lang_auto_detect(context, 0, threads, &probs) >= 0 else { return "en" }
+        let valid = candidates.filter { whisper_lang_id($0) >= 0 }
+        let best = valid.max { a, b in
+            probs[Int(whisper_lang_id(a))] < probs[Int(whisper_lang_id(b))]
+        } ?? "en"
+        let summary = valid.map { "\($0)=\(String(format: "%.2f", probs[Int(whisper_lang_id($0))]))" }
+        Log.write("language probs \(summary.joined(separator: " ")) -> \(best)")
+        return best
+    }
+
+    /// Must run on `queue`.
+    private func run(samples: [Float], language requested: String, candidates: [String] = ["en"],
+                     prompt: String?) -> (String, String) {
+        guard let context else { return ("", requested) }
+        let language = requested == "auto" ? detectLanguage(samples, candidates: candidates) : requested
+        var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
+        params.n_threads = threads
+        params.translate = false
+        params.no_context = true
+        params.no_timestamps = true
+        params.single_segment = false
+        params.print_special = false
+        params.print_progress = false
+        params.print_realtime = false
+        params.print_timestamps = false
+        params.suppress_blank = true
+        params.suppress_nst = true
+
+        let langC = strdup(language)
+        let promptC = prompt.flatMap { $0.isEmpty ? nil : strdup($0) }
+        defer {
+            free(langC)
+            if let promptC { free(promptC) }
+        }
+        params.language = UnsafePointer(langC)
+        params.detect_language = false
+        if let promptC { params.initial_prompt = UnsafePointer(promptC) }
+
+        let status = samples.withUnsafeBufferPointer { buffer in
+            whisper_full(context, params, buffer.baseAddress, Int32(buffer.count))
+        }
+        guard status == 0 else {
+            Log.write("whisper_full failed: \(status)")
+            return ("", language)
+        }
+        var text = ""
+        for i in 0..<whisper_full_n_segments(context) {
+            if let segment = whisper_full_get_segment_text(context, i) {
+                text += String(cString: segment)
+            }
+        }
+        let usedLanguage = whisper_lang_str(whisper_full_lang_id(context)).map { String(cString: $0) } ?? language
+        return (text, usedLanguage)
+    }
+}

@@ -1,0 +1,107 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="Veu icon: four red bars on gold, like a sound wave"></p>
+
+<h1 align="center">Veu</h1>
+
+<p align="center"><b>Private, fast dictation for the Mac.</b> Hold a key, speak, and your words appear wherever you're typing.<br>
+Everything runs on your Mac. No account, no subscription, nothing sent anywhere.</p>
+
+<p align="center"><img src="docs/notch-handsfree.png" width="420" alt="Veu growing out of the MacBook notch while listening, with pause and stop buttons"></p>
+
+*Veu* is Catalan for "voice". The icon is the four red stripes of the Catalan flag, turned into a sound wave.
+
+## What it does
+
+- **Hold to dictate.** Hold <kbd>Fn</kbd> + <kbd>Control</kbd>, speak, let go. The text is typed where your cursor is, in any app.
+- **Hands-free.** Press <kbd>Fn</kbd> + <kbd>Shift</kbd> once to start and once to stop. Pause and Stop buttons appear in the notch.
+- **Command mode.** Select some text, hold <kbd>Fn</kbd> + <kbd>Option</kbd> and say what to do: "make it shorter", "make this more formal", "translate to English". With nothing selected, it writes what you ask for.
+- **Lives in the notch.** Like boringNotch, Veu grows out of the MacBook notch while it works, then disappears. On screens without a notch it's a small pill. When it isn't working it has no windows at all, so nothing shows up in Mission Control.
+- **A style per app.** Casual in WhatsApp, Telegram and Messages; proper sentences in Mail and Pages; exactly what you said in Terminal and code editors. You can change any of them.
+- **Your words, spelled your way.** Add names and words ("Claude", "Raspberry Pi", your friends' names) and the wrong spellings Whisper sometimes uses, and Veu fixes them every time.
+- **Speaks your languages.** Whisper understands about 100 languages. In auto mode Veu chooses only between the languages *you* tick, so it never mistakes your Catalan for Spanish.
+- **Never loses what you said.** If no text box takes the text (say you were on the desktop), it shows up in the notch with a **Copy** button. Your clipboard is always put back as it was.
+- **Light.** About 60 MB of memory while resting. The speech model loads while you start talking, and frees its memory after a while (you choose how long).
+
+<p align="center"><img src="docs/notch-copy.png" width="420" alt="Text that had nowhere to go, shown in the notch with a Copy button"></p>
+
+## Settings
+
+Everything can be changed in **Settings** (menu-bar icon › Settings…, or <kbd>⌘</kbd><kbd>,</kbd>). No config files.
+
+| Tab | What you can change |
+|---|---|
+| Setup | Download the speech model; allow Accessibility and the microphone |
+| General | Open at login, sounds, notch or pill, when to free memory, reset everything |
+| Keys | The key combination for each action (with a warning if two clash) |
+| Languages | One fixed language, or which languages auto-detect chooses between |
+| Writing | Remove "um/uh", automatic spaces, the default style, a style for each app |
+| Words | Your word list and their wrong spellings |
+| AI | Which local model tidies text and powers command mode (or off) |
+
+<p align="center"><img src="docs/settings-setup.png" width="420" alt="Setup tab"> <img src="docs/settings-keys.png" width="420" alt="Keys tab"></p>
+
+## Install
+
+**Requirements:** a Mac with Apple silicon (M1 or newer), macOS 14 or later.
+
+1. Download `Veu.zip` from [Releases](../../releases), unzip it, and move **Veu** to your Applications folder.
+2. The app isn't notarized by Apple (that costs $99 a year), so the first time, **right-click Veu › Open › Open**. If macOS still refuses: System Settings › Privacy & Security › "Open Anyway".
+3. Veu opens its Setup page: download the speech model (1.6 GB, once) and allow Accessibility and the microphone.
+4. Click in any text box, hold <kbd>Fn</kbd> + <kbd>Control</kbd>, and talk.
+
+> If you already use VoiceInk, MacWhisper or Vowen with the large-v3-turbo model, Veu reuses that file instead of downloading it again.
+
+### Optional: AI cleanup and command mode
+
+Install [Ollama](https://ollama.com) (free, local), then in Terminal:
+
+```bash
+ollama pull qwen3.5:2b
+```
+
+and choose it in Settings › AI. We tested small models on Catalan, Spanish and English dictation:
+
+| Model | Memory while in use | Speed | Result |
+|---|---|---|---|
+| gemma3:1b | 0.9 GB | ~0.3 s | Left fillers, no punctuation, failed half the commands |
+| qwen3:1.7b | 1.1 GB | ~0.4 s | No punctuation in Catalan, made up words |
+| **qwen3.5:2b** | 3.6 GB | ~0.5–1 s | Good punctuation, never translated by mistake, all commands worked |
+
+The model leaves memory two minutes after you last use it. If it's slow or changes too much, Veu pastes what you said instead. Apple's built-in on-device model was also tested and isn't used: it doesn't support Catalan and translated text into Spanish.
+
+## Privacy
+
+- Audio is recorded only while you hold the keys (or while hands-free is on). The macOS orange microphone dot shows exactly when.
+- Speech is turned into text on your Mac by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). The optional AI runs in Ollama, also on your Mac.
+- The only network connection Veu ever makes is the one-time model download from Hugging Face.
+- Veu keeps a small log of timings (`~/Library/Logs/Veu.log`), never what you said.
+
+## Build from source
+
+```bash
+brew install whisper-cpp
+git clone https://github.com/Dracvar06/veu.git
+cd veu
+./build.sh
+```
+
+`build.sh` compiles the app, copies whisper.cpp and ggml inside it (so the app itself doesn't need Homebrew), signs it, and installs it in `~/Applications`. `./build.sh --zip` also makes a release zip.
+
+Handy test modes (no microphone needed):
+
+```bash
+.build/release/Veu --transcribe some-recording.wav     # speech to text
+.build/release/Veu --clean "um so I I think we should go"
+.build/release/Veu --ai qwen3.5:2b casual "hey are you coming tonight"
+.build/release/Veu --command qwen3.5:2b "make it shorter" "some selected text"
+open -g "veu://transcribe?file=/full/path/to.wav"     # full path, pastes where the cursor is
+```
+
+## Credits
+
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and ggml by Georgi Gerganov and contributors (MIT), and OpenAI's Whisper model (MIT).
+- Ideas from [VoiceInk](https://github.com/Beingpax/VoiceInk), [boringNotch](https://github.com/TheBoredTeam/boring.notch) and Wispr Flow. No code was copied.
+- See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the bundled libraries.
+
+## License
+
+[MIT](LICENSE)
