@@ -250,6 +250,10 @@ struct GeneralPane: View {
         Card {
             Toggle("Open Veu when I log in", isOn: Binding(get: { prefs.openAtLogin }, set: { prefs.openAtLogin = $0 }))
             Toggle("Play a sound when recording starts and stops", isOn: $prefs.sounds)
+            Toggle("Show the words in the notch while you speak", isOn: $prefs.livePreview)
+            Toggle("Mute the Mac's speakers while you dictate, so videos and music aren't written down", isOn: $prefs.muteSpeakers)
+            Text("Headphones keep playing: their sound doesn't reach the microphone. Lectures never mute anything.")
+                .font(.callout).foregroundStyle(.secondary)
         }
         Card {
             HStack {

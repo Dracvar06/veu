@@ -77,6 +77,10 @@ final class Prefs: ObservableObject {
 
     // Look and feel
     @Published var sounds: Bool { didSet { d.set(sounds, forKey: "sounds") } }
+    /// Show the words in the notch while you speak.
+    @Published var livePreview: Bool { didSet { d.set(livePreview, forKey: "livePreview") } }
+    /// Mute the Mac's speakers while dictating (headphones keep playing).
+    @Published var muteSpeakers: Bool { didSet { d.set(muteSpeakers, forKey: "muteSpeakers") } }
     @Published var placement: IndicatorPlacement { didSet { d.set(placement.rawValue, forKey: "placement") } }
 
     // Memory
@@ -147,6 +151,8 @@ final class Prefs: ObservableObject {
         smartSpace = d.object(forKey: "smartSpace") as? Bool ?? true
         letterLayout = d.object(forKey: "letterLayout") as? Bool ?? true
         sounds = d.object(forKey: "sounds") as? Bool ?? true
+        livePreview = d.object(forKey: "livePreview") as? Bool ?? true
+        muteSpeakers = d.object(forKey: "muteSpeakers") as? Bool ?? true
         placement = IndicatorPlacement(rawValue: d.string(forKey: "placement") ?? "") ?? .automatic
         idleMinutes = d.object(forKey: "idleMinutes") as? Int ?? 10
         lectureFolder = d.string(forKey: "lectureFolder") ?? Self.defaultLectureFolder
@@ -197,7 +203,7 @@ final class Prefs: ObservableObject {
 
     func resetAll() {
         for key in ["shortcuts", "language", "autoLanguages", "aiModel", "styles", "defaultStyle", "removeFillers",
-                    "smartSpace", "letterLayout", "sounds", "placement", "idleMinutes", "lectureFolder",
+                    "smartSpace", "letterLayout", "sounds", "livePreview", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
                     "keepLectureAudio"] {
             d.removeObject(forKey: key)
         }
@@ -213,6 +219,8 @@ final class Prefs: ObservableObject {
         smartSpace = true
         letterLayout = true
         sounds = true
+        livePreview = true
+        muteSpeakers = true
         placement = .automatic
         idleMinutes = 10
     }

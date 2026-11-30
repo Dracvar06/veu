@@ -29,7 +29,10 @@ if let out = arg(after: "--render-notch") {
         model.state = args.contains("--saved") ? .saved("Lecture 2026-11-30 10-05")
             : args.contains("--result")
             ? .result("Moltes felicitats, Claude. Ha funcionat perfectament i ara ho provem al Finder.")
-            : .handsFree
+            : args.contains("--listening") ? .listening : .handsFree
+        if args.contains("--live") {
+            model.live = "Estimada Esther, t'envio aquest correu per avisar-te sobre els propers esdeveniments de l'Escola Pia de Granollers, i sobretot de la festa que es prepararà per"
+        }
         let size = model.panelSize
         let view = IndicatorView(model: model).frame(width: size.width, height: size.height)
             .background(Color(white: 0.16))
@@ -41,6 +44,11 @@ if let out = arg(after: "--render-notch") {
             print("wrote \(out)")
         }
     }
+    exit(0)
+}
+
+if args.contains("--speakers") {
+    SpeakerMute.selfTest()
     exit(0)
 }
 
@@ -113,6 +121,52 @@ if let path = arg(after: "--transcribe") {
     }
 }
 
+// `Veu --preview file.wav`: what the live text would show every 0.6 s while that audio is spoken.
+if let path = arg(after: "--preview") {
+    let whisper = Whisper()
+    runTest { done in
+        whisper.load(path: Settings.modelURL.path) { ok in
+            guard ok, let samples = try? AudioRecorder.readFile(URL(fileURLWithPath: path)) else {
+                print("ERROR: could not load model or audio")
+                exit(1)
+            }
+            if args.contains("--abort-test") {  // let go while a preview is running
+                whisper.preview(samples: samples, language: "ca", candidates: ["ca"], prompt: nil) { _, _ in
+                    print("preview finished (not stopped)")
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    let start = Date()
+                    whisper.transcribe(samples: samples, language: "ca", prompt: nil) { _, _ in
+                        print("final text after \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+                        whisper.unload(wait: true)
+                        done()
+                    }
+                }
+                return
+            }
+            var end = 12_000
+            var language = "auto"
+            func step() {
+                guard end <= samples.count else {
+                    whisper.unload(wait: true)
+                    return done()
+                }
+                let audio = Array(samples[max(0, end - 320_000)..<end]) + [Float](repeating: 0, count: 4000)
+                let start = Date()
+                whisper.preview(samples: audio, language: language, candidates: Prefs.shared.autoLanguages,
+                                prompt: Prefs.shared.whisperPrompt) { text, used in
+                    if language == "auto", end >= 32_000 { language = used }
+                    print(String(format: "%5.1f s  %4d ms  %@", Double(end) / 16000,
+                                 Int(Date().timeIntervalSince(start) * 1000), TextCleaner.clean(text)))
+                    end += 9_600  // 0.6 s
+                    step()
+                }
+            }
+            step()
+        }
+    }
+}
+
 // MARK: - The app
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -177,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.willSleep() }
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.didWake() }
+        SpeakerMute.recoverAfterCrash()
         ModelManager.shared.reuseExistingCopy()
         if ModelManager.shared.isReady {
             loadModelIfNeeded()
@@ -194,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ note: Notification) {
-        _ = recorder.stop()
+        _ = stopRecording()
         whisper.unload(wait: true)
     }
 
@@ -269,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Fn + Shift + arrow is a text-selection shortcut: if a key follows right after
         // starting hands-free, that's what you meant, so quietly stop.
         if action == .handsFree, !escape, Date().timeIntervalSince(startedAt) > 0.8 { return }
-        _ = recorder.stop()
+        _ = stopRecording()
         session = .idle
         statusItem.button?.image = MenuIcon.image(recording: false)
         scheduleIdleUnload()
@@ -277,6 +332,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // MARK: Recording
+
+    /// Stops the microphone, the live text and the speaker mute. Returns what was recorded.
+    private func stopRecording() -> [Float] {
+        previewTimer?.invalidate()
+        previewTimer = nil
+        whisper.stopPreview()
+        SpeakerMute.restore()
+        return recorder.stop()
+    }
+
+    private var previewTimer: Timer?
+    /// Decided by the first previews so later ones don't detect the language every time.
+    private var previewLanguage: String?
+
+    private func startLivePreview() {
+        previewLanguage = prefs.language == "auto" ? nil : prefs.language
+        previewTimer?.invalidate()
+        previewTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in self?.previewTick() }
+    }
+
+    /// Every 0.6 s: a quick look at the last 20 s of audio, shown in the notch.
+    private func previewTick() {
+        guard case .recording(let action) = session, action != .lecture, !recorder.paused,
+              !whisper.previewBusy, whisper.isLoadedOrLoading else { return }
+        let audio = recorder.snapshot(lastSeconds: 20)
+        guard audio.count >= 12_000, AudioRecorder.rms(audio) > 0.003 else { return }
+        whisper.preview(samples: audio + [Float](repeating: 0, count: 4000), language: previewLanguage ?? "auto",
+                        candidates: prefs.autoLanguages, prompt: prefs.whisperPrompt) { [weak self] text, used in
+            guard let self, case .recording = self.session else { return }
+            if self.previewLanguage == nil, audio.count >= 32_000 { self.previewLanguage = used }
+            let shown = self.prefs.applyFixes(TextCleaner.clean(text))
+            if !shown.isEmpty { self.indicator.setLive(shown) }
+        }
+    }
 
     private func start(_ action: Action) {
         if lecture != nil {
@@ -319,6 +408,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         play("Tink")
         statusItem.button?.image = MenuIcon.image(recording: true)
         indicator.show(action == .command ? .command : action == .handsFree ? .handsFree : .listening)
+        if prefs.livePreview { startLivePreview() }
+        if prefs.muteSpeakers {
+            // After the start sound has played.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                if case .recording = self?.session { SpeakerMute.muteIfSpeakers() }
+            }
+        }
     }
 
     private func togglePause() {
@@ -335,7 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func finish() {
         guard case .recording(let action) = session else { return }
-        let samples = recorder.stop()
+        let samples = stopRecording()
         statusItem.button?.image = MenuIcon.image(recording: false)
         scheduleIdleUnload()
         if action != .handsFree, Date().timeIntervalSince(startedAt) < 0.35 {  // a tap, not a dictation
@@ -408,7 +504,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             lecture.willSleep()
             indicator.setPaused(true)
         } else if case .recording = session {
-            _ = recorder.stop()
+            _ = stopRecording()
             session = .idle
             statusItem.button?.image = MenuIcon.image(recording: false)
             indicator.hide()

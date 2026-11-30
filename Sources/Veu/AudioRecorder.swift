@@ -42,6 +42,13 @@ final class AudioRecorder {
         self.engine = engine
     }
 
+    /// The last `seconds` of audio so far, without stopping (for the live preview).
+    func snapshot(lastSeconds seconds: Double) -> [Float] {
+        lock.lock(); defer { lock.unlock() }
+        let count = min(samples.count, Int(seconds * 16_000))
+        return Array(samples.suffix(count))
+    }
+
     /// Stops and returns everything recorded.
     func stop() -> [Float] {
         stopEngine()

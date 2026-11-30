@@ -190,3 +190,8 @@
 "Also keep the audio (about 25 MB per hour)" = "Conserva també l'àudio (uns 25 MB per hora)";
 "Show in Finder" = "Mostra al Finder";
 "Ask before you record other people. Many schools and countries require permission." = "Demana permís abans de gravar altres persones. Moltes escoles i països ho exigeixen.";
+
+/* Live text and speakers (0.5) */
+"Show the words in the notch while you speak" = "Mostra les paraules al notch mentre parles";
+"Mute the Mac's speakers while you dictate, so videos and music aren't written down" = "Silencia els altaveus del Mac mentre dictes, perquè no s'escriguin els vídeos ni la música";
+"Headphones keep playing: their sound doesn't reach the microphone. Lectures never mute anything." = "Els auriculars continuen sonant: el seu so no arriba al micròfon. Les classes no silencien mai res.";

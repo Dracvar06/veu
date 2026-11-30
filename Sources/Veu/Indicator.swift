@@ -85,6 +85,12 @@ final class Indicator {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { model.lectureNote = text }
     }
 
+    /// Live text while you speak (empty hides the row).
+    func setLive(_ text: String) {
+        guard panel?.isVisible == true else { return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { model.live = text }
+    }
+
     func setPaused(_ paused: Bool) {
         if paused, model.pausedAt == nil { model.pausedAt = Date() }
         if !paused, let at = model.pausedAt {
@@ -172,6 +178,8 @@ final class IndicatorModel: ObservableObject {
     var onStop: () -> Void = {}
     var onCopy: () -> Void = {}
     var onDismiss: () -> Void = {}
+    /// What Whisper has heard so far (rough; the final text is written when you stop).
+    @Published var live = ""
     /// Lectures keep the notch small; hovering shows Pause and Stop.
     @Published var hover = false
     /// Keeps the lecture controls open with a message (e.g. after the Mac slept).
@@ -179,12 +187,14 @@ final class IndicatorModel: ObservableObject {
 
     static let side: CGFloat = 78       // width of each "ear" next to the notch
     static let controlsHeight: CGFloat = 44
+    static let liveHeight: CGFloat = 46
 
     var panelSize: CGSize {
         if let notch {
-            return CGSize(width: notch.width + 2 * Self.side + 40, height: notch.height + Self.controlsHeight + 20)
+            return CGSize(width: notch.width + 2 * Self.side + 40,
+                          height: notch.height + Self.controlsHeight + Self.liveHeight + 20)
         }
-        return CGSize(width: 250, height: 100)
+        return CGSize(width: 270, height: 140)
     }
 
     func elapsed(at date: Date) -> TimeInterval {
@@ -198,7 +208,25 @@ final class IndicatorModel: ObservableObject {
         level = target > level ? level + (target - level) * 0.6 : level + (target - level) * 0.15
     }
 
+    /// The end of the live text, about two lines' worth, cut at a word.
+    var liveTail: String {
+        let text = live.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+        guard text.count > 100 else { return text }
+        var tail = String(text.suffix(100))
+        if let space = tail.firstIndex(of: " ") { tail = String(tail[tail.index(after: space)...]) }
+        return "…" + tail
+    }
+
+    var showsLive: Bool {
+        guard !live.isEmpty else { return false }
+        switch state {
+        case .listening, .handsFree, .command: return true
+        default: return false
+        }
+    }
+
     func reset() {
+        live = ""
         level = 0
         paused = false
         state = .listening
@@ -234,10 +262,11 @@ struct IndicatorView: View {
     private func notchBody(_ notch: CGSize) -> some View {
         let side = IndicatorModel.side
         let width = model.open ? notch.width + 2 * side : notch.width
-        let height = model.open ? notch.height + (showsSecondRow ? IndicatorModel.controlsHeight : 0) : notch.height
+        let rows = (showsSecondRow ? IndicatorModel.controlsHeight : 0) + (model.showsLive ? IndicatorModel.liveHeight : 0)
+        let height = model.open ? notch.height + rows : notch.height
         return VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                NotchShape(topCornerRadius: 8, bottomCornerRadius: showsSecondRow ? 22 : 14)
+                NotchShape(topCornerRadius: 8, bottomCornerRadius: showsSecondRow || model.showsLive ? 22 : 14)
                     .fill(Color.black)
                     .frame(width: width + 16, height: height)
                     .shadow(color: .black.opacity(model.open ? 0.35 : 0), radius: 10, y: 4)
@@ -248,6 +277,9 @@ struct IndicatorView: View {
                         rightSide.frame(width: side, alignment: .center)
                     }
                     .frame(width: notch.width + 2 * side, height: notch.height)
+                    if model.showsLive {
+                        liveText.frame(width: notch.width + 2 * side - 40, height: IndicatorModel.liveHeight)
+                    }
                     if showsSecondRow { secondRow.frame(height: IndicatorModel.controlsHeight) }
                 }
                 .opacity(model.open ? 1 : 0)
@@ -329,6 +361,18 @@ struct IndicatorView: View {
         }
     }
 
+    /// The words heard so far, growing as you speak.
+    private var liveText: some View {
+        Text(model.liveTail)
+            .font(.system(size: 12, weight: .medium, design: .rounded))
+            .foregroundStyle(.white.opacity(0.88))
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.bottom, 8)
+            .animation(.easeOut(duration: 0.15), value: model.live)
+    }
+
     private var timerText: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
             let s = Int(model.elapsed(at: context.date))
@@ -352,6 +396,7 @@ struct IndicatorView: View {
                     .lineLimit(1).minimumScaleFactor(0.75)
                 if model.state == .listening || model.state == .handsFree || model.state == .lecture { timerText }
             }
+            if model.showsLive { liveText.frame(width: 230, height: IndicatorModel.liveHeight) }
             if case .result = model.state {
                 HStack { CopyButton { model.onCopy() }; CloseButton { model.onDismiss() } }
             }

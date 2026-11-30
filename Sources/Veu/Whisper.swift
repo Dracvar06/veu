@@ -71,11 +71,52 @@ final class Whisper {
     /// Whisper picks the most likely of `candidates`. Calls `done` on the main thread.
     func transcribe(samples: [Float], language: String, candidates: [String] = ["en"], prompt: String?,
                     done: @escaping (_ text: String, _ language: String) -> Void) {
+        stopPreview()
         queue.async {
+            self.setAbort(false)
             let start = Date()
             let result = self.run(samples: samples, language: language, candidates: candidates, prompt: prompt)
             Log.write("transcribed \(samples.count / 16) ms of audio in \(Int(Date().timeIntervalSince(start) * 1000)) ms, lang=\(result.1), chars=\(result.0.count)")
             DispatchQueue.main.async { done(result.0, result.1) }
+        }
+    }
+
+    // MARK: Live preview
+
+    /// True while a preview is queued or running (main thread only), so they never pile up.
+    private(set) var previewBusy = false
+    private let abortLock = NSLock()
+    private var abortFlag = false
+    private func setAbort(_ value: Bool) { abortLock.lock(); abortFlag = value; abortLock.unlock() }
+    fileprivate func shouldAbort() -> Bool { abortLock.lock(); defer { abortLock.unlock() }; return abortFlag }
+
+    /// Makes a running preview give up, so the real transcription starts at once.
+    func stopPreview() { setAbort(true) }
+
+    /// A quick, rough transcription of the audio so far, shown while you speak; skipped if one
+    /// is already running, and stopped as soon as the real transcription is asked for.
+    /// Calls `done` on the main thread (not at all if it was stopped).
+    func preview(samples: [Float], language: String, candidates: [String], prompt: String?,
+                 done: @escaping (_ text: String, _ language: String) -> Void) {
+        guard !previewBusy else { return }
+        previewBusy = true
+        setAbort(false)
+        queue.async {
+            let start = Date()
+            var result: (String, String)?
+            if !self.shouldAbort() {
+                let (segments, used) = self.runSegments(samples: samples, language: language, candidates: candidates,
+                                                        prompt: prompt, timestamps: false, preview: true)
+                if !self.shouldAbort() { result = (segments.map(\.text).joined(), used) }
+            }
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            DispatchQueue.main.async {
+                self.previewBusy = false
+                if let result {
+                    Log.write("preview \(samples.count / 16) ms of audio in \(ms) ms")
+                    done(result.0, result.1)
+                }
+            }
         }
     }
 
@@ -127,7 +168,7 @@ final class Whisper {
 
     /// Must run on `queue`.
     private func runSegments(samples: [Float], language requested: String, candidates: [String],
-                             prompt: String?, timestamps: Bool) -> ([Segment], String) {
+                             prompt: String?, timestamps: Bool, preview: Bool = false) -> ([Segment], String) {
         guard let context else { return ([], requested) }
         let language = requested == "auto" ? detectLanguage(samples, candidates: candidates) : requested
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
@@ -142,6 +183,14 @@ final class Whisper {
         params.print_timestamps = false
         params.suppress_blank = true
         params.suppress_nst = true
+        if preview {
+            // (A shorter audio_ctx would be faster but makes large-v3-turbo write gibberish.)
+            params.abort_callback = { data in
+                guard let data else { return false }
+                return Unmanaged<Whisper>.fromOpaque(data).takeUnretainedValue().shouldAbort()
+            }
+            params.abort_callback_user_data = Unmanaged.passUnretained(self).toOpaque()
+        }
 
         let langC = strdup(language)
         let promptC = prompt.flatMap { $0.isEmpty ? nil : strdup($0) }
