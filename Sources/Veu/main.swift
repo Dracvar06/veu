@@ -22,6 +22,29 @@ func runTest(_ body: (@escaping () -> Void) -> Void) -> Never {
 
 // `Veu --render-notch out.png`: draws the notch view offscreen (for checking the design
 // and for the README) without touching the screen.
+// `Veu --pin-test`: does a window go into the fixed layer that doesn't slide between desktops?
+if args.contains("--pin-test") {
+    MainActor.assumeIsolated {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.finishLaunching()
+        let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 2, height: 2),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        w.backgroundColor = .clear
+        w.isOpaque = false
+        w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        w.orderFrontRegardless()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        print("before: pinned=\(FixedLayer.isPinned(w))")
+        FixedLayer.pin(w)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        print("after: pinned=\(FixedLayer.isPinned(w)) visible=\(w.isVisible)")
+        w.orderOut(nil)
+        w.orderFrontRegardless()
+        print("after hide+show: pinned=\(FixedLayer.isPinned(w))")
+    }
+    exit(0)
+}
+
 if let out = arg(after: "--render-notch") {
     MainActor.assumeIsolated {
         let model = IndicatorModel()

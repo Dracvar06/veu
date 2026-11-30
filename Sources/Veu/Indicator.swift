@@ -75,6 +75,7 @@ final class Indicator {
             layout(panel)
             model.open = false
             panel.orderFrontRegardless()
+            FixedLayer.pin(panel)  // stays over the notch when you swipe between desktops
             DispatchQueue.main.async {
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { self.model.open = true }
             }
