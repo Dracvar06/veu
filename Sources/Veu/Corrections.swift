@@ -49,6 +49,9 @@ final class CorrectionWatcher {
         guard value == lastSeen else { return }  // still typing: wait until it stays the same
         guard value.count >= prefix.count + suffix.count, value.hasPrefix(prefix), value.hasSuffix(suffix) else { return }
         let edited = String(value.dropFirst(prefix.count).dropLast(suffix.count))
+        // The text is gone or mostly rewritten (you sent the message, or cleared the box): what's
+        // there now is something new, not a fix of what Veu typed.
+        if Self.isGone(typed: pasted, now: edited) { return stop() }
         guard edited != pasted, let (word, heardAs) = Self.suggestion(typed: pasted, corrected: edited) else { return }
         stop()
         onSuggestion?(word, heardAs)
@@ -68,6 +71,26 @@ final class CorrectionWatcher {
             return (newText, oldText)
         }
         return nil
+    }
+
+    /// True when fewer than half of the typed words are still there, in order.
+    static func isGone(typed: String, now: String) -> Bool {
+        let a = words(typed), b = words(now)
+        guard !a.isEmpty else { return true }
+        return Double(commonCount(a, b)) < Double(a.count) * 0.5
+    }
+
+    private static func commonCount(_ a: [String], _ b: [String]) -> Int {
+        var row = Array(repeating: 0, count: b.count + 1)
+        for x in a {
+            var diagonal = 0
+            for j in 0..<b.count {
+                let above = row[j + 1]
+                row[j + 1] = x == b[j] ? diagonal + 1 : max(row[j + 1], row[j])
+                diagonal = above
+            }
+        }
+        return row[b.count]
     }
 
     /// Words without the punctuation around them ("Claude," -> "Claude").

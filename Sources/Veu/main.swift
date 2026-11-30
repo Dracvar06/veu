@@ -251,7 +251,9 @@ if let path = arg(after: "--confidence") {
 
 // `Veu --correction "typed" "corrected"`: would Veu offer to add a word?
 if let typed = arg(after: "--correction"), let corrected = arg(after: typed) {
-    if let (word, heardAs) = CorrectionWatcher.suggestion(typed: typed, corrected: corrected) {
+    if CorrectionWatcher.isGone(typed: typed, now: corrected) {
+        print("no offer (text gone: stops watching)")
+    } else if let (word, heardAs) = CorrectionWatcher.suggestion(typed: typed, corrected: corrected) {
         print("offer: add \"\(word)\" for \"\(heardAs)\"")
     } else {
         print("no offer")
@@ -834,7 +836,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastText = final
         prefs.addHistory(final)
         Paster.paste(final, smartSpace: smartSpace ?? prefs.smartSpace) { [weak self] landed in
-            if landed, style != .exact { self?.corrections.watch(pasted: final) }  // learn from your fixes
+            if landed { self?.corrections.watch(pasted: final) }  // learn from your fixes
             // No text box took it (e.g. you were on the desktop): show it with a Copy button.
             if !landed {
                 self?.cardText = final
