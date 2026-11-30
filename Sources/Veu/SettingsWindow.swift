@@ -255,8 +255,18 @@ struct GeneralPane: View {
                 ForEach(SpeakerMode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.radioGroup)
-            Text("So they aren't written down. “Keep playing” uses Apple's echo cancellation (the one FaceTime uses) to take the sound out of what the microphone hears, and the sound never stops. Veu keeps it ready (about 70 MB, mic off) so it starts at once, and sets it up only while nothing is playing so you never hear a gap. Headphones are never touched: their sound doesn't reach the microphone. Lectures never change the sound.")
+            Text("So they aren't written down. “Keep playing” uses Apple's echo cancellation (the one FaceTime uses) to take the sound out of what the microphone hears, and the sound never stops. Veu keeps it ready (about 70 MB, mic off) so it starts at once, and sets it up only while nothing is playing so you never hear a gap (you can change this under Advanced). Headphones are never touched: their sound doesn't reach the microphone. Lectures never change the sound.")
                 .font(.callout).foregroundStyle(.secondary)
+            if prefs.speakerMode == .keepPlaying {
+                DisclosureGroup("Advanced") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle("Keep echo cancellation ready all the time (about 70 MB)", isOn: $prefs.echoAlwaysReady)
+                        Text("Off: Veu sets it up only when something starts playing and frees it 20 s after the sound stops. That saves the memory, but the sound may cut out for a moment just after a video starts.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 4)
+                }
+            }
         }
         Card {
             HStack {

@@ -272,9 +272,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.didWake() }
         SpeakerMute.recoverAfterCrash()
         prepareSpeakerHandling()
-        speakerSub = prefs.$speakerMode.dropFirst().sink { [weak self] _ in
-            DispatchQueue.main.async { if self?.session == .idle { self?.prepareSpeakerHandling() } }
-        }
+        speakerSub = prefs.$speakerMode.map { _ in () }.merge(with: prefs.$echoAlwaysReady.map { _ in () })
+            .dropFirst(2).sink { [weak self] _ in
+                DispatchQueue.main.async { if self?.session == .idle { self?.prepareSpeakerHandling() } }
+            }
         ModelManager.shared.reuseExistingCopy()
         if ModelManager.shared.isReady {
             loadModelIfNeeded()
@@ -397,12 +398,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private var speakerCheck: Timer?
+    private var lastPlaying = Date.distantPast
 
     private func checkSpeakers() {
-        guard session == .idle, !SpeakerMute.somethingIsPlaying() else { return }
-        if prefs.speakerMode == .keepPlaying {
-            recorder.prepareEchoCancellation()
-        } else {
+        guard session == .idle else { return }
+        let playing = SpeakerMute.somethingIsPlaying()
+        if playing { lastPlaying = Date() }
+        if prefs.speakerMode == .keepPlaying, prefs.echoAlwaysReady {
+            if !playing { recorder.prepareEchoCancellation() }
+        } else if prefs.speakerMode == .keepPlaying {
+            // Saving memory (Settings › General › Advanced): ready only around playback.
+            if playing, SpeakerMute.outputIsSpeaker {
+                recorder.prepareEchoCancellation()
+            } else if Date().timeIntervalSince(lastPlaying) > 20 {
+                recorder.dropEchoCancellation()
+            }
+        } else if !playing {
             recorder.dropEchoCancellation()
             speakerCheck?.invalidate()
             speakerCheck = nil

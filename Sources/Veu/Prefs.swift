@@ -94,6 +94,8 @@ final class Prefs: ObservableObject {
     @Published var livePreview: Bool { didSet { d.set(livePreview, forKey: "livePreview") } }
     /// Sound on the Mac's speakers while dictating (headphones are never touched).
     @Published var speakerMode: SpeakerMode { didSet { d.set(speakerMode.rawValue, forKey: "speakerMode") } }
+    /// Keep playing: echo cancellation stays set up (~70 MB) instead of only while sound plays.
+    @Published var echoAlwaysReady: Bool { didSet { d.set(echoAlwaysReady, forKey: "echoAlwaysReady") } }
     @Published var placement: IndicatorPlacement { didSet { d.set(placement.rawValue, forKey: "placement") } }
 
     // Memory
@@ -167,6 +169,7 @@ final class Prefs: ObservableObject {
         livePreview = d.object(forKey: "livePreview") as? Bool ?? true
         speakerMode = SpeakerMode(rawValue: d.string(forKey: "speakerMode") ?? "")
             ?? ((d.object(forKey: "muteSpeakers") as? Bool) == false ? .off : .mute)
+        echoAlwaysReady = d.object(forKey: "echoAlwaysReady") as? Bool ?? true
         placement = IndicatorPlacement(rawValue: d.string(forKey: "placement") ?? "") ?? .automatic
         idleMinutes = d.object(forKey: "idleMinutes") as? Int ?? 10
         lectureFolder = d.string(forKey: "lectureFolder") ?? Self.defaultLectureFolder
@@ -217,7 +220,7 @@ final class Prefs: ObservableObject {
 
     func resetAll() {
         for key in ["shortcuts", "language", "autoLanguages", "aiModel", "styles", "defaultStyle", "removeFillers",
-                    "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
+                    "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "echoAlwaysReady", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
                     "keepLectureAudio"] {
             d.removeObject(forKey: key)
         }
@@ -235,6 +238,7 @@ final class Prefs: ObservableObject {
         sounds = true
         livePreview = true
         speakerMode = .mute
+        echoAlwaysReady = true
         placement = .automatic
         idleMinutes = 10
     }
