@@ -97,7 +97,7 @@ final class LectureSession {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else {
-            throw NSError(domain: "Veu", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone input"])
+            throw NSError(domain: "Veu", code: 1, userInfo: [NSLocalizedDescriptionKey: L("No microphone input")])
         }
         converter = AVAudioConverter(from: format, to: AudioRecorder.targetFormat)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buf, _ in self?.append(buf) }
@@ -173,7 +173,7 @@ final class LectureSession {
         asleepSince = nil
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        notes.append((recordedSeconds, "Paused: the Mac was asleep from \(f.string(from: since)) to \(f.string(from: Date()))."))
+        notes.append((recordedSeconds, Lf("Paused: the Mac was asleep from %@ to %@.", f.string(from: since), f.string(from: Date()))))
         writeTranscript(final: false)
         restartEngine(reason: "woke up")
     }
@@ -321,6 +321,7 @@ final class LectureSession {
         timeF.dateFormat = "HH:mm"
         let longF = DateFormatter()
         longF.dateStyle = .long
+        let heading = Lf("# Lecture, %@, %@", longF.string(from: started), timeF.string(from: started))
         var md = """
             ---
             date: \(dateF.string(from: started))
@@ -334,11 +335,11 @@ final class LectureSession {
             transcribed: on this Mac with Veu (Whisper large-v3-turbo)
             ---
 
-            # Lecture, \(longF.string(from: started)), \(timeF.string(from: started))
+            \(heading)
 
             """
         if !final { md += "\n\(unfinishedMarker)\n" }
-        if recovered { md += "\n> Finished from the saved audio after Veu was closed during the lecture.\n" }
+        if recovered { md += "\n> " + L("Finished from the saved audio after Veu was closed during the lecture.") + "\n" }
         // Paragraphs of about a minute, each starting with its time; notes (like sleep) in between.
         var pendingNotes = notes.sorted { $0.at < $1.at }
         var paragraph = ""

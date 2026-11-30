@@ -7,7 +7,7 @@ Everything runs on your Mac. No account, no subscription, nothing sent anywhere.
 
 <p align="center"><img src="docs/notch-handsfree.png" width="420" alt="Veu growing out of the MacBook notch while listening, with pause and stop buttons"></p>
 
-*Veu* is Catalan for "voice". The icon is the four red stripes of the Catalan flag, turned into a sound wave.
+*Veu* is Catalan for "voice". The icon is the four red stripes of the Catalan flag on gold, turned into a sound wave.
 
 ## What it does
 
@@ -20,11 +20,13 @@ Everything runs on your Mac. No account, no subscription, nothing sent anywhere.
   - the microphone is restarted if macOS stops it (waking up, AirPods connecting),
   - a stray Esc can't throw the recording away, and the Mac doesn't fall asleep by itself while recording.
 - **Lives in the notch.** Like boringNotch, Veu grows out of the MacBook notch while it works, then disappears. On screens without a notch it's a small pill. When it isn't working it has no windows at all, so nothing shows up in Mission Control.
-- **A style per app.** Casual in WhatsApp, Telegram and Messages; proper sentences in Mail and Pages; exactly what you said in Terminal and code editors. You can change any of them.
+- **A style per app.** Casual in WhatsApp, Telegram and Messages; proper sentences in Mail, Pages and Gmail or Outlook in a browser; exactly what you said in Terminal and code editors. You can change any of them.
+- **Line breaks by voice.** Say "new line" or "new paragraph" ("nova línia", "punt i a part", "nueva línea", "punto y aparte"). In emails, the greeting ("Estimada Esther,", "Dear John,") and the sign-off ("Salutacions, Eloi") go on their own lines by themselves.
 - **Your words, spelled your way.** Add names and words ("Claude", "Raspberry Pi", your friends' names) and the wrong spellings Whisper sometimes uses, and Veu fixes them every time.
 - **Speaks your languages.** Whisper understands about 100 languages. In auto mode Veu chooses only between the languages *you* tick, so it never mistakes your Catalan for Spanish.
 - **Never loses what you said.** If no text box takes the text (say you were on the desktop), it waits in the notch with a **Copy** button until you copy it (or close it with ✕ or Esc). Your clipboard is always put back as it was.
 - **Recent.** Your last 10 dictations are in the menu-bar icon › Recent; click one to copy it. Kept only on your Mac, and you can turn it off.
+- **In English or Catalan.** The menus and settings come in both; Veu follows your Mac, or you pick in Settings › General.
 - **Light.** About 60 MB of memory while resting. The speech model loads while you start talking, and frees its memory after a while (you choose how long).
 
 <p align="center"><img src="docs/notch-copy.png" width="420" alt="Text that had nowhere to go, shown in the notch with a Copy button"></p>
@@ -36,10 +38,10 @@ Everything can be changed in **Settings** (menu-bar icon › Settings…, or <kb
 | Tab | What you can change |
 |---|---|
 | Setup | Download the speech model; allow Accessibility and the microphone |
-| General | Open at login, sounds, notch or pill, recent dictations on/off, when to free memory, reset everything |
+| General | Veu's language (English or Català), open at login, sounds, notch or pill, recent dictations on/off, when to free memory, reset everything |
 | Keys | The key combination for each action (with a warning if two clash) |
 | Languages | One fixed language, or which languages auto-detect chooses between |
-| Writing | Remove "um/uh", automatic spaces, the default style, a style for each app |
+| Writing | Remove "um/uh", automatic spaces, email line layout, the default style, a style for each app |
 | Words | Your word list and their wrong spellings |
 | Lectures | Where transcripts are saved (any folder, e.g. inside your notes app), keep the audio or not |
 | AI | Which local model tidies text and powers command mode (or off) |
@@ -92,7 +94,9 @@ cd veu
 ./build.sh
 ```
 
-`build.sh` compiles the app, copies whisper.cpp and ggml inside it (so the app itself doesn't need Homebrew), signs it, and installs it in `~/Applications`. `./build.sh --zip` also makes a release zip.
+`build.sh` compiles the app, copies whisper.cpp and ggml inside it (so the app itself doesn't need Homebrew), signs it, and installs it in `~/Applications`. `./build.sh --zip` also makes a release zip. The icon is `Resources/Veu.icon` (open it in Apple's Icon Composer); with Xcode installed the build turns it into the macOS 26 glass icon, otherwise it uses the flat `Resources/AppIcon.icns`.
+
+**Translations:** English is written in the code; Catalan is in `Resources/ca.lproj/Localizable.strings` (each line is `"English" = "Català";`). To add a language, copy that folder as e.g. `fr.lproj`, translate the right-hand sides, add the code to `CFBundleLocalizations` in `Resources/Info.plist` and to `AppLanguage.options`.
 
 Handy test modes (no microphone needed):
 
@@ -100,6 +104,8 @@ Handy test modes (no microphone needed):
 .build/release/Veu --transcribe some-recording.wav     # speech to text
 .build/release/Veu --lecture long-recording.wav           # lecture mode: 5-minute pieces, timestamps
 .build/release/Veu --clean "um so I I think we should go"
+.build/release/Veu --clean "Dear John, new line thanks. Best, Eloi" --email   # line breaks
+tools/check-strings.sh                                    # every text has a Catalan translation
 .build/release/Veu --ai qwen3.5:2b casual "hey are you coming tonight"
 .build/release/Veu --command qwen3.5:2b "make it shorter" "some selected text"
 defaults write local.veu.app testHooks -bool true    # developers only: allow the test links below

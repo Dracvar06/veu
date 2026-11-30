@@ -29,7 +29,7 @@ final class AudioRecorder {
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            throw NSError(domain: "Veu", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone input"])
+            throw NSError(domain: "Veu", code: 1, userInfo: [NSLocalizedDescriptionKey: L("No microphone input")])
         }
         let converter = AVAudioConverter(from: inputFormat, to: Self.targetFormat)
         self.converter = converter

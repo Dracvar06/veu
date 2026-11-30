@@ -14,7 +14,7 @@ final class SettingsWindowController {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 520),
                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
-            w.title = "Veu Settings"
+            w.title = L("Veu Settings")
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: SettingsView(prefs: .shared, state: state))
@@ -32,14 +32,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .setup: return "Setup"
-        case .general: return "General"
-        case .keys: return "Keys"
-        case .languages: return "Languages"
-        case .writing: return "Writing"
-        case .words: return "Words"
-        case .lectures: return "Lectures"
-        case .ai: return "AI"
+        case .setup: return L("Setup")
+        case .general: return L("General")
+        case .keys: return L("Keys")
+        case .languages: return L("Languages")
+        case .writing: return L("Writing")
+        case .words: return L("Words")
+        case .lectures: return L("Lectures")
+        case .ai: return L("AI")
         }
     }
     var symbol: String {
@@ -165,11 +165,11 @@ struct SetupPane: View {
     @ObservedObject var state: SettingsState
 
     var body: some View {
-        PaneHeader(title: state.allReady ? "You're all set" : "Set up Veu",
-                   subtitle: "Three things, once. Everything runs on this Mac; nothing is sent anywhere.")
+        PaneHeader(title: state.allReady ? L("You're all set") : L("Set up Veu"),
+                   subtitle: L("Three things, once. Everything runs on this Mac; nothing is sent anywhere."))
         Card {
-            step(done: state.modelReady, number: 1, title: "Speech model",
-                 detail: "Whisper large-v3-turbo, 1.6 GB, downloaded once from Hugging Face.") {
+            step(done: state.modelReady, number: 1, title: L("Speech model"),
+                 detail: L("Whisper large-v3-turbo, 1.6 GB, downloaded once from Hugging Face.")) {
                 if let p = state.downloadProgress {
                     ProgressView(value: p).frame(width: 140)
                     Text("\(Int(p * 100))%").monospacedDigit().foregroundStyle(.secondary)
@@ -179,13 +179,13 @@ struct SetupPane: View {
             }
             if let error = state.downloadError { Text(error).foregroundStyle(.red).font(.callout) }
             Divider()
-            step(done: state.accessibility, number: 2, title: "Accessibility",
-                 detail: "Lets Veu notice your shortcut and paste the text for you.") {
+            step(done: state.accessibility, number: 2, title: L("Accessibility"),
+                 detail: L("Lets Veu notice your shortcut and paste the text for you.")) {
                 if !state.accessibility { Button("Open Settings") { openPrivacy("Privacy_Accessibility") } }
             }
             Divider()
-            step(done: state.microphone == .authorized, number: 3, title: "Microphone",
-                 detail: "Veu listens only while you hold the keys.") {
+            step(done: state.microphone == .authorized, number: 3, title: L("Microphone"),
+                 detail: L("Veu listens only while you hold the keys.")) {
                 if state.microphone == .notDetermined {
                     Button("Allow") { AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { state.refresh() } } }
                 } else if state.microphone != .authorized {
@@ -230,9 +230,23 @@ func openPrivacy(_ pane: String) {
 struct GeneralPane: View {
     @ObservedObject var prefs: Prefs
     @State private var confirmReset = false
+    @State private var appLanguage = AppLanguage.current
 
     var body: some View {
-        PaneHeader(title: "General", subtitle: "How Veu looks and behaves.")
+        PaneHeader(title: L("General"), subtitle: L("How Veu looks and behaves."))
+        Card {
+            Text("Language of Veu").font(.headline)
+            HStack {
+                Picker("", selection: $appLanguage) {
+                    ForEach(AppLanguage.options, id: \.code) { Text(verbatim: $0.name).tag($0.code) }
+                }
+                .labelsHidden().frame(width: 200)
+                .onChange(of: appLanguage) { _, code in AppLanguage.set(code) }
+                Spacer()
+                Button("Restart Veu") { AppLanguage.relaunch() }
+            }
+            Hint(text: L("Changes the menus and windows. Takes effect when Veu restarts."))
+        }
         Card {
             Toggle("Open Veu when I log in", isOn: Binding(get: { prefs.openAtLogin }, set: { prefs.openAtLogin = $0 }))
             Toggle("Play a sound when recording starts and stops", isOn: $prefs.sounds)
@@ -243,7 +257,7 @@ struct GeneralPane: View {
                 Spacer()
                 Button("Clear") { prefs.clearHistory() }.disabled(prefs.history.isEmpty)
             }
-            Hint(text: "Kept only on this Mac. Click one in the menu-bar icon › Recent to copy it.")
+            Hint(text: L("Kept only on this Mac. Click one in the menu-bar icon › Recent to copy it."))
         }
         Card {
             Text("Where Veu shows up").font(.headline)
@@ -261,7 +275,7 @@ struct GeneralPane: View {
                 Text("1 hour").tag(60)
                 Text("Never (fastest, uses ~1.9 GB)").tag(0)
             }
-            Hint(text: "While resting, Veu uses about 60 MB. When you start speaking it loads the model again (under a second), so you don't wait.")
+            Hint(text: L("While resting, Veu uses about 60 MB. When you start speaking it loads the model again (under a second), so you don't wait."))
         }
         HStack {
             Spacer()
@@ -279,7 +293,7 @@ struct KeysPane: View {
     @ObservedObject var prefs: Prefs
 
     var body: some View {
-        PaneHeader(title: "Keys", subtitle: "Hold-down key combinations. Esc always cancels.")
+        PaneHeader(title: L("Keys"), subtitle: L("Hold-down key combinations. Esc always cancels."))
         ForEach(Action.allCases) { action in
             Card {
                 HStack {
@@ -287,7 +301,7 @@ struct KeysPane: View {
                     Spacer()
                     Picker("", selection: binding(action)) {
                         ForEach(KeyCombo.presets) { combo in
-                            Text(combo.isOff ? "Off" : "\(combo.title)   \(combo.symbols)").tag(combo)
+                            Text(combo.isOff ? L("Off") : "\(combo.title)   \(combo.symbols)").tag(combo)
                         }
                     }
                     .labelsHidden().frame(width: 230)
@@ -298,7 +312,7 @@ struct KeysPane: View {
                         .foregroundStyle(.orange).font(.callout)
                 }
                 if prefs.shortcuts[action] == KeyCombo(fn: true) {
-                    Hint(text: "Tip: set System Settings › Keyboard › \"Press 🌐 key to\" to \"Do Nothing\", or macOS will also react to Fn.")
+                    Hint(text: L("Tip: set System Settings › Keyboard › \"Press 🌐 key to\" to \"Do Nothing\", or macOS will also react to Fn."))
                 }
             }
         }
@@ -320,7 +334,7 @@ struct LanguagesPane: View {
     @ObservedObject var prefs: Prefs
 
     var body: some View {
-        PaneHeader(title: "Languages", subtitle: "What you speak. Veu writes in the language you spoke.")
+        PaneHeader(title: L("Languages"), subtitle: L("What you speak. Veu writes in the language you spoke."))
         Card {
             Picker("Language", selection: $prefs.language) {
                 Text("Detect automatically").tag("auto")
@@ -328,12 +342,12 @@ struct LanguagesPane: View {
                 ForEach(Languages.all, id: \.code) { Text($0.name).tag($0.code) }
             }
             .frame(maxWidth: 320)
-            Hint(text: "Choosing one language is a little faster and never guesses wrong.")
+            Hint(text: L("Choosing one language is a little faster and never guesses wrong."))
         }
         if prefs.language == "auto" {
             Card {
                 Text("Detect between these").font(.headline)
-                Hint(text: "Tick only languages you actually speak. Fewer choices means fewer mistakes (Whisper alone often hears Catalan as Spanish).")
+                Hint(text: L("Tick only languages you actually speak. Fewer choices means fewer mistakes (Whisper alone often hears Catalan as Spanish)."))
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 8) {
                     ForEach(Languages.all, id: \.code) { lang in
                         Toggle(lang.name, isOn: Binding(
@@ -360,10 +374,13 @@ struct WritingPane: View {
     }
 
     var body: some View {
-        PaneHeader(title: "Writing", subtitle: "How your words are tidied, and a style for each app.")
+        PaneHeader(title: L("Writing"), subtitle: L("How your words are tidied, and a style for each app."))
         Card {
             Toggle("Remove \"um\", \"uh\", \"ehm\" (works without AI)", isOn: $prefs.removeFillers)
             Toggle("Add a space when you dictate right after a word", isOn: $prefs.smartSpace)
+            Toggle("In emails, put the greeting and the sign-off on their own lines", isOn: $prefs.letterLayout)
+            Text("Say “new line” or “new paragraph” (“nova línia”, “punt i a part”, “nueva línea”, “punto y aparte”) to break the line. Gmail and Outlook in a browser count as email.")
+                .font(.callout).foregroundStyle(.secondary)
         }
         Card {
             HStack {
@@ -396,7 +413,7 @@ struct WritingPane: View {
                         .buttonStyle(.borderless).help("Use the default style")
                 }
             }
-            Hint(text: "Only apps installed on this Mac are listed.")
+            Hint(text: L("Only apps installed on this Mac are listed."))
         }
     }
 
@@ -426,12 +443,12 @@ struct WordsPane: View {
     @ObservedObject var state: SettingsState
 
     var body: some View {
-        PaneHeader(title: "Words", subtitle: "Names and words Veu should spell your way, in any language.")
+        PaneHeader(title: L("Words"), subtitle: L("Names and words Veu should spell your way, in any language."))
         if !state.lastDictation.isEmpty {
             Card {
                 Text("Last dictation").font(.headline)
                 Text(state.lastDictation).textSelection(.enabled).foregroundStyle(.secondary)
-                Hint(text: "Spot a wrong word? Add it below, with the wrong spelling in \"Sometimes written as\".")
+                Hint(text: L("Spot a wrong word? Add it below, with the wrong spelling in \"Sometimes written as\"."))
             }
         }
         Card {
@@ -449,7 +466,7 @@ struct WordsPane: View {
                 }
             }
             Button { prefs.words.append(WordEntry(word: "")) } label: { Label("Add word", systemImage: "plus") }
-            Hint(text: "Every word here is also shown to Whisper before it listens, which helps it spell names right (Claude, Raspberry Pi, your friends' names). The \"sometimes written as\" spellings are then swapped for your word, whole words only.")
+            Hint(text: L("Every word here is also shown to Whisper before it listens, which helps it spell names right (Claude, Raspberry Pi, your friends' names). The \"sometimes written as\" spellings are then swapped for your word, whole words only."))
         }
     }
 }
@@ -461,11 +478,11 @@ struct AIPane: View {
     @ObservedObject var state: SettingsState
 
     var body: some View {
-        PaneHeader(title: "AI", subtitle: "Optional. A small local model tidies your text and powers command mode.")
+        PaneHeader(title: L("AI"), subtitle: L("Optional. A small local model tidies your text and powers command mode."))
         Card {
             Text("Model").font(.headline)
             if !state.ollamaRunning {
-                Hint(text: "AI features use Ollama (free, runs on this Mac). Install it from ollama.com, then come back here.")
+                Hint(text: L("AI features use Ollama (free, runs on this Mac). Install it from ollama.com, then come back here."))
                 Button("Open ollama.com") { NSWorkspace.shared.open(URL(string: "https://ollama.com")!) }
             } else {
                 Picker("", selection: $prefs.aiModel) {
@@ -475,7 +492,7 @@ struct AIPane: View {
                     }
                 }
                 .pickerStyle(.radioGroup).labelsHidden()
-                Hint(text: "Smaller models are faster and use less memory. Veu loads the model while you speak and frees its memory as soon as it has answered. Recommended: \(Ollama.recommended) (about \(Ollama.recommendedSize)).")
+                Hint(text: Lf("Smaller models are faster and use less memory. Veu loads the model while you speak and frees its memory as soon as it has answered. Recommended: %@ (about %@).", Ollama.recommended, Ollama.recommendedSize))
                 if !state.ollamaModels.contains(where: { $0.name == Ollama.recommended }) {
                     Text("To get it, run this in Terminal:  ollama pull \(Ollama.recommended)").font(.callout.monospaced()).textSelection(.enabled)
                 }
@@ -485,7 +502,7 @@ struct AIPane: View {
             Text("What the AI does").font(.headline)
             Label("Tidies each dictation in the style you chose for that app (Writing tab).", systemImage: "text.badge.checkmark")
             Label("Command mode: select text, hold \(prefs.shortcuts[.command]?.title ?? "the command keys") and say what to change.", systemImage: "wand.and.stars")
-            Hint(text: "If the model takes too long or changes too much, Veu pastes what you said instead.")
+            Hint(text: L("If the model takes too long or changes too much, Veu pastes what you said instead."))
         }
     }
 }
@@ -497,11 +514,11 @@ struct LecturesPane: View {
     @State private var recent: [URL] = []
 
     var body: some View {
-        PaneHeader(title: "Lectures", subtitle: "Record a whole class and get a transcript with timestamps. All on this Mac.")
+        PaneHeader(title: L("Lectures"), subtitle: L("Record a whole class and get a transcript with timestamps. All on this Mac."))
         Card {
             Label("Start from the menu-bar icon › Record a lecture\(keyHint). Hover over the notch for Pause and Stop.",
                   systemImage: "record.circle")
-            Hint(text: "Veu transcribes every five minutes while it records, so the transcript is ready a few seconds after you stop. Your Mac won't fall asleep while it records.")
+            Hint(text: L("Veu transcribes every five minutes while it records, so the transcript is ready a few seconds after you stop. Your Mac won't fall asleep while it records."))
         }
         Card {
             Text("Save transcripts in").font(.headline)
@@ -513,7 +530,7 @@ struct LecturesPane: View {
                 Button("Choose…") { choose() }
                 Button("Open") { open(prefs.lectureFolderURL) }
             }
-            Hint(text: "Tip: pick a folder inside your notes app (like an Obsidian vault) to find lectures with your notes.")
+            Hint(text: L("Tip: pick a folder inside your notes app (like an Obsidian vault) to find lectures with your notes."))
             Toggle("Also keep the audio (about 25 MB per hour)", isOn: $prefs.keepLectureAudio)
         }
         if !recent.isEmpty {
@@ -540,8 +557,8 @@ struct LecturesPane: View {
     }
 
     private var keyHint: String {
-        guard let combo = prefs.shortcuts[.lecture], !combo.isOff else { return " (or set a key in Keys)" }
-        return " or press \(combo.title)"
+        guard let combo = prefs.shortcuts[.lecture], !combo.isOff else { return L(" (or set a key in Keys)") }
+        return Lf(" or press %@", combo.title)
     }
 
     private func choose() {

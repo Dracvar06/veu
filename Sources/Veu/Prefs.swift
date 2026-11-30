@@ -9,19 +9,19 @@ enum WritingStyle: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .casual: return "Casual"
-        case .proper: return "Proper"
-        case .tidy: return "Tidy"
-        case .exact: return "Exact"
+        case .casual: return L("Casual")
+        case .proper: return L("Proper")
+        case .tidy: return L("Tidy")
+        case .exact: return L("Exact")
         }
     }
 
     var explanation: String {
         switch self {
-        case .casual: return "Like a chat message: light punctuation, no full stop at the end."
-        case .proper: return "Full sentences and proper punctuation, for email and documents."
-        case .tidy: return "Fixes punctuation, ums and false starts; keeps your words."
-        case .exact: return "Exactly what you said, no AI. Best for code and Terminal."
+        case .casual: return L("Like a chat message: light punctuation, no full stop at the end.")
+        case .proper: return L("Full sentences and proper punctuation, for email and documents.")
+        case .tidy: return L("Fixes punctuation, ums and false starts; keeps your words.")
+        case .exact: return L("Exactly what you said, no AI. Best for code and Terminal.")
         }
     }
 }
@@ -41,7 +41,7 @@ struct WordEntry: Codable, Identifiable, Equatable {
 enum IndicatorPlacement: String, CaseIterable, Identifiable {
     case automatic, pill
     var id: String { rawValue }
-    var title: String { self == .automatic ? "In the notch (pill on other screens)" : "Always a pill under the menu bar" }
+    var title: String { self == .automatic ? L("In the notch (pill on other screens)") : L("Always a pill under the menu bar") }
 }
 
 /// One past dictation, for the Recent menu.
@@ -71,6 +71,8 @@ final class Prefs: ObservableObject {
     @Published var defaultStyle: WritingStyle { didSet { d.set(defaultStyle.rawValue, forKey: "defaultStyle") } }
     @Published var removeFillers: Bool { didSet { d.set(removeFillers, forKey: "removeFillers") } }
     @Published var smartSpace: Bool { didSet { d.set(smartSpace, forKey: "smartSpace") } }
+    /// Emails: greeting and sign-off on their own lines.
+    @Published var letterLayout: Bool { didSet { d.set(letterLayout, forKey: "letterLayout") } }
     @Published var words: [WordEntry] { didSet { saveWords() } }
 
     // Look and feel
@@ -143,6 +145,7 @@ final class Prefs: ObservableObject {
         defaultStyle = WritingStyle(rawValue: d.string(forKey: "defaultStyle") ?? "") ?? .tidy
         removeFillers = d.object(forKey: "removeFillers") as? Bool ?? true
         smartSpace = d.object(forKey: "smartSpace") as? Bool ?? true
+        letterLayout = d.object(forKey: "letterLayout") as? Bool ?? true
         sounds = d.object(forKey: "sounds") as? Bool ?? true
         placement = IndicatorPlacement(rawValue: d.string(forKey: "placement") ?? "") ?? .automatic
         idleMinutes = d.object(forKey: "idleMinutes") as? Int ?? 10
@@ -165,9 +168,13 @@ final class Prefs: ObservableObject {
         return codes
     }
 
-    func style(for bundleID: String?) -> WritingStyle {
-        guard let bundleID else { return defaultStyle }
-        return styles[bundleID] ?? defaultStyle
+    /// Web mail in a browser tab gets the email style unless you chose a style for that browser.
+    static let webMailTitles = ["Gmail", "Outlook", "Proton Mail", "Yahoo Mail", "iCloud Mail", "Fastmail"]
+
+    func style(for bundleID: String?, title: String? = nil) -> WritingStyle {
+        if let bundleID, let chosen = styles[bundleID] { return chosen }
+        if let title, Self.webMailTitles.contains(where: { title.contains($0) }) { return .proper }
+        return defaultStyle
     }
 
     /// The prompt that nudges Whisper towards the right spellings.
@@ -190,7 +197,8 @@ final class Prefs: ObservableObject {
 
     func resetAll() {
         for key in ["shortcuts", "language", "autoLanguages", "aiModel", "styles", "defaultStyle", "removeFillers",
-                    "smartSpace", "sounds", "placement", "idleMinutes", "lectureFolder", "keepLectureAudio"] {
+                    "smartSpace", "letterLayout", "sounds", "placement", "idleMinutes", "lectureFolder",
+                    "keepLectureAudio"] {
             d.removeObject(forKey: key)
         }
         lectureFolder = Self.defaultLectureFolder
@@ -203,6 +211,7 @@ final class Prefs: ObservableObject {
         defaultStyle = .tidy
         removeFillers = true
         smartSpace = true
+        letterLayout = true
         sounds = true
         placement = .automatic
         idleMinutes = 10

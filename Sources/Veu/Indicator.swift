@@ -286,14 +286,14 @@ struct IndicatorView: View {
         switch model.state {
         case .handsFree, .lecture:
             HStack(spacing: 10) {
-                Text(model.state == .lecture ? (model.lectureNote ?? (model.paused ? "Lecture paused" : "Recording lecture"))
-                     : (model.paused ? "Paused" : "Listening"))
+                Text(model.state == .lecture ? (model.lectureNote ?? (model.paused ? L("Lecture paused") : L("Recording lecture")))
+                     : (model.paused ? L("Paused") : L("Listening")))
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.6))
                 Spacer()
                 ControlButton(symbol: model.paused ? "play.fill" : "pause.fill",
-                              help: model.paused ? "Resume" : "Pause", tint: .white.opacity(0.16)) { model.onPauseToggle() }
-                ControlButton(symbol: "stop.fill", help: "Stop and write", tint: Brand.red) { model.onStop() }
+                              help: model.paused ? L("Resume") : L("Pause"), tint: .white.opacity(0.16)) { model.onPauseToggle() }
+                ControlButton(symbol: "stop.fill", help: L("Stop and write"), tint: Brand.red) { model.onStop() }
             }
             .padding(.horizontal, 22)
         case .message(let text):
@@ -320,7 +320,7 @@ struct IndicatorView: View {
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1).truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                CopyButton(title: "Copy text") { model.onCopy() }
+                CopyButton(title: L("Copy text")) { model.onCopy() }
                 CloseButton { model.onDismiss() }
             }
             .padding(.leading, 22).padding(.trailing, 12)
@@ -356,13 +356,13 @@ struct IndicatorView: View {
                 HStack { CopyButton { model.onCopy() }; CloseButton { model.onDismiss() } }
             }
             if case .saved = model.state {
-                HStack { CopyButton(title: "Copy text") { model.onCopy() }; CloseButton { model.onDismiss() } }
+                HStack { CopyButton(title: L("Copy text")) { model.onCopy() }; CloseButton { model.onDismiss() } }
             }
             if model.state == .handsFree || model.state == .lecture {
                 HStack(spacing: 8) {
-                    ControlButton(symbol: model.paused ? "play.fill" : "pause.fill", help: "Pause",
+                    ControlButton(symbol: model.paused ? "play.fill" : "pause.fill", help: model.paused ? L("Resume") : L("Pause"),
                                   tint: .white.opacity(0.16)) { model.onPauseToggle() }
-                    ControlButton(symbol: "stop.fill", help: "Stop and write", tint: Brand.red) { model.onStop() }
+                    ControlButton(symbol: "stop.fill", help: L("Stop and write"), tint: Brand.red) { model.onStop() }
                 }
             }
         }
@@ -380,10 +380,10 @@ struct IndicatorView: View {
 
     private var pillLabel: String {
         switch model.state {
-        case .listening, .handsFree: return model.paused ? "Paused" : "Listening"
-        case .lecture: return model.paused ? "Lecture paused" : "Lecture"
-        case .command: return "Command"
-        case .writing: return "Writing…"
+        case .listening, .handsFree: return model.paused ? L("Paused") : L("Listening")
+        case .lecture: return model.paused ? L("Lecture paused") : L("Lecture")
+        case .command: return L("Command")
+        case .writing: return L("Writing…")
         case .message(let text), .result(let text), .saved(let text): return text
         }
     }
@@ -437,7 +437,7 @@ struct IndicatorView: View {
 
 /// "Copy" button for text that had nowhere to go.
 struct CopyButton: View {
-    var title = "Copy"
+    var title = L("Copy")
     var symbol = "doc.on.doc"
     let action: () -> Void
     @State private var hover = false
@@ -470,7 +470,7 @@ struct CloseButton: View {
                 .background(Circle().fill(.white.opacity(hover ? 0.16 : 0.08)))
         }
         .buttonStyle(.plain)
-        .help("Close (Esc)")
+        .help(L("Close (Esc)"))
         .onHover { hover = $0 }
     }
 }

@@ -13,7 +13,7 @@ struct KeyCombo: Codable, Hashable, Identifiable {
         if option { parts.append("Option") }
         if shift { parts.append("Shift") }
         if command { parts.append("Command") }
-        return parts.isEmpty ? "Off" : parts.joined(separator: " + ")
+        return parts.isEmpty ? L("Off") : parts.joined(separator: " + ")
     }
 
     var symbols: String {
@@ -62,10 +62,10 @@ enum Action: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .dictate: return "Dictate (hold)"
-        case .handsFree: return "Hands-free (press to start, press to stop)"
-        case .command: return "Command mode (hold)"
-        case .lecture: return "Lecture (press to start, press to stop)"
+        case .dictate: return L("Dictate (hold)")
+        case .handsFree: return L("Hands-free (press to start, press to stop)")
+        case .command: return L("Command mode (hold)")
+        case .lecture: return L("Lecture (press to start, press to stop)")
         }
     }
 
@@ -74,10 +74,10 @@ enum Action: String, CaseIterable, Identifiable, Codable {
 
     var help: String {
         switch self {
-        case .dictate: return "Hold the keys, speak, let go. The text appears where your cursor is."
-        case .handsFree: return "Press once to start and once to stop. Pause and Stop buttons appear in the notch."
-        case .command: return "Select text, hold the keys and say what to do (\"make it shorter\", \"tradueix-ho a l'anglès\"). With nothing selected, it writes what you ask for. Needs AI cleanup."
-        case .lecture: return "Records a whole class and saves a transcript with timestamps (Settings › Lectures). You can also start it from the menu-bar icon."
+        case .dictate: return L("Hold the keys, speak, let go. The text appears where your cursor is.")
+        case .handsFree: return L("Press once to start and once to stop. Pause and Stop buttons appear in the notch.")
+        case .command: return L("Select text, hold the keys and say what to do (\"make it shorter\", \"tradueix-ho a l'anglès\"). With nothing selected, it writes what you ask for. Needs AI cleanup.")
+        case .lecture: return L("Records a whole class and saves a transcript with timestamps (Settings › Lectures). You can also start it from the menu-bar icon.")
         }
     }
 

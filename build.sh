@@ -21,8 +21,17 @@ rm -rf build/Veu.app $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources $APP/Contents/Frameworks
 cp .build/release/Veu $APP/Contents/MacOS/Veu
 cp Resources/Info.plist $APP/Contents/Info.plist
-cp Resources/AppIcon.icns $APP/Contents/Resources/AppIcon.icns
-/usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' $APP/Contents/Info.plist
+cp -R Resources/*.lproj $APP/Contents/Resources/
+# Icon: Resources/Veu.icon (Icon Composer) compiled to the macOS 26+ glass icon when Xcode is
+# installed; otherwise the flat Resources/AppIcon.icns copy.
+if xcrun --find actool >/dev/null 2>&1 && xcrun actool Resources/Veu.icon --compile $APP/Contents/Resources \
+     --platform macosx --minimum-deployment-target 14.0 --app-icon Veu \
+     --output-partial-info-plist build/icon-partial.plist >/dev/null 2>&1; then
+  /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string Veu' -c 'Add :CFBundleIconName string Veu' $APP/Contents/Info.plist
+else
+  cp Resources/AppIcon.icns $APP/Contents/Resources/AppIcon.icns
+  /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' $APP/Contents/Info.plist
+fi
 
 # --- Bundle whisper.cpp + ggml (+ OpenMP for the CPU backend) ---
 W=/opt/homebrew/opt/whisper-cpp/lib

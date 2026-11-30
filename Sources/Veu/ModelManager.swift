@@ -47,7 +47,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         do {
             let size = (try fm.attributesOfItem(atPath: location.path)[.size] as? Int64) ?? 0
             guard size > 1_000_000_000 else {
-                throw NSError(domain: "Veu", code: 2, userInfo: [NSLocalizedDescriptionKey: "The download was incomplete. Please try again."])
+                throw NSError(domain: "Veu", code: 2, userInfo: [NSLocalizedDescriptionKey: L("The download was incomplete. Please try again.")])
             }
             try fm.createDirectory(at: Settings.modelURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? fm.removeItem(at: Settings.modelURL)

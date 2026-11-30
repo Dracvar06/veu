@@ -46,7 +46,8 @@ if let out = arg(after: "--render-notch") {
 
 // `Veu --clean "some text"`: the no-AI cleanup.
 if let text = arg(after: "--clean") {
-    print(Prefs.shared.applyFixes(TextCleaner.clean(text)))
+    let basic = TextCleaner.applyBreakWords(Prefs.shared.applyFixes(TextCleaner.clean(text)))
+    print(args.contains("--email") ? TextCleaner.letterLayout(basic) : basic)
     exit(0)
 }
 
@@ -121,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hotkey = Hotkey()
     private let indicator = Indicator()
     private var statusItem: NSStatusItem!
-    private var status = "Starting…"
+    private var status = L("Starting…")
     private var permissionTimer: Timer?
     private var idleUnload: DispatchWorkItem?
 
@@ -135,6 +136,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var startedAt = Date()
     /// The app you were typing in when you started (for its writing style).
     private var targetApp: String?
+    /// Its window title (a browser showing Gmail counts as email). Read on this Mac only.
+    private var targetTitle: String?
     /// Command mode: the text that was selected when you started.
     private var selection: String?
     private var lecture: LectureSession?
@@ -159,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         indicator.onCopy = { [weak self] in
             guard let self else { return }
             Paster.copy(self.cardText)
-            self.indicator.flash("Copied", seconds: 0.9)
+            self.indicator.flash(L("Copied"), seconds: 0.9)
         }
         hotkey.onPress = { [weak self] in self?.pressed($0) }
         hotkey.onRelease = { [weak self] in self?.released($0) }
@@ -180,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             scheduleIdleUnload()
             recoverUnfinishedLectures()
         } else {
-            status = "Needs the speech model"
+            status = L("Needs the speech model")
         }
         startHotkeyWhenAllowed()
         settings.refresh()
@@ -199,11 +202,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func startHotkeyWhenAllowed() {
         if AXIsProcessTrusted(), hotkey.start() { return }
-        status = "Needs Accessibility permission"
+        status = L("Needs Accessibility permission")
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
             guard let self, AXIsProcessTrusted(), self.hotkey.start() else { return }
             timer.invalidate()
-            self.status = ModelManager.shared.isReady ? "Ready" : "Needs the speech model"
+            self.status = ModelManager.shared.isReady ? L("Ready") : L("Needs the speech model")
             SettingsWindowController.shared.state.refresh()
         }
     }
@@ -212,20 +215,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let state = SettingsWindowController.shared.state
         state.downloadError = nil
         state.downloadProgress = 0
-        status = "Downloading speech model…"
+        status = L("Downloading speech model…")
         ModelManager.shared.download(progress: { state.downloadProgress = $0 }) { [weak self] error in
             state.downloadProgress = nil
-            state.downloadError = error.map { "Download failed: \($0.localizedDescription)" }
+            state.downloadError = error.map { Lf("Download failed: %@", $0.localizedDescription) }
             state.refresh()
-            if error == nil { self?.loadModelIfNeeded() } else { self?.status = "Needs the speech model" }
+            if error == nil { self?.loadModelIfNeeded() } else { self?.status = L("Needs the speech model") }
         }
     }
 
     private func loadModelIfNeeded() {
         guard !whisper.isLoadedOrLoading, ModelManager.shared.isReady else { return }
-        status = "Loading speech model…"
+        status = L("Loading speech model…")
         whisper.load(path: Settings.modelURL.path) { [weak self] ok in
-            self?.status = ok ? "Ready" : "Speech model failed to load"
+            self?.status = ok ? L("Ready") : L("Speech model failed to load")
         }
     }
 
@@ -237,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.session == .idle else { return }
             self.whisper.unload()
-            self.status = "Ready (resting to save memory)"
+            self.status = L("Ready (resting to save memory)")
         }
         idleUnload = work
         DispatchQueue.main.asyncAfter(deadline: .now() + (testSeconds ?? Double(prefs.idleMinutes * 60)), execute: work)
@@ -270,14 +273,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         session = .idle
         statusItem.button?.image = MenuIcon.image(recording: false)
         scheduleIdleUnload()
-        if escape { indicator.flash("Cancelled", seconds: 0.9) } else { indicator.hide() }
+        if escape { indicator.flash(L("Cancelled"), seconds: 0.9) } else { indicator.hide() }
     }
 
     // MARK: Recording
 
     private func start(_ action: Action) {
         if lecture != nil {
-            indicator.flash("A lecture is recording")
+            indicator.flash(L("A lecture is recording"))
             return
         }
         guard session == .idle else { return }
@@ -286,28 +289,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            indicator.flash("Allow the microphone in Veu Settings")
+            indicator.flash(L("Allow the microphone in Veu Settings"))
             SettingsWindowController.shared.show(tab: .setup)
             return
         }
         if action == .command, prefs.aiModel.isEmpty {
-            indicator.flash("Command mode needs an AI model (Settings › AI)", seconds: 2.4)
+            indicator.flash(L("Command mode needs an AI model (Settings › AI)"), seconds: 2.4)
             return
         }
         do {
             try recorder.start()
         } catch {
-            indicator.flash("Microphone problem")
+            indicator.flash(L("Microphone problem"))
             Log.write("mic start failed: \(error.localizedDescription)")
             return
         }
         session = .recording(action)
         startedAt = Date()
         targetApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        targetTitle = Paster.frontWindowTitle()
         selection = nil
         if action == .command { Paster.selectedText { [weak self] in self?.selection = $0 } }
         // Load the AI model while you speak (it leaves memory right after it answers).
-        if !prefs.aiModel.isEmpty, action == .command || prefs.style(for: targetApp) != .exact {
+        if !prefs.aiModel.isEmpty, action == .command || prefs.style(for: targetApp, title: targetTitle) != .exact {
             Ollama.warm(prefs.aiModel)
         }
         idleUnload?.cancel()
@@ -342,7 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         play("Pop")
         if AudioRecorder.rms(samples) < 0.002 {
             session = .idle
-            indicator.flash("Didn't hear anything")
+            indicator.flash(L("Didn't hear anything"))
             return
         }
         session = .writing
@@ -350,7 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if action == .command {
             runCommand(samples)
         } else {
-            runDictation(samples, style: prefs.style(for: targetApp))
+            runDictation(samples, style: prefs.style(for: targetApp, title: targetTitle))
         }
     }
 
@@ -369,7 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try new.start()
             lecture = new
         } catch {
-            indicator.flash("Couldn't start: \(error.localizedDescription)", seconds: 3)
+            indicator.flash(Lf("Couldn't start: %@", error.localizedDescription), seconds: 3)
             Log.write("lecture start failed: \(error.localizedDescription)")
             return
         }
@@ -418,7 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lecture.didWake()
         indicator.show(.lecture)
         indicator.setPaused(true)
-        indicator.lectureNote("Paused while the Mac slept")
+        indicator.lectureNote(L("Paused while the Mac slept"))
         play("Tink")
     }
 
@@ -433,7 +437,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             LectureSession.recover(transcript: item.transcript, audio: item.audio, whisper: whisper) { [weak self] url in
                 self?.lastLecture = url
                 self?.cardText = LectureSession.plainText(of: url)
-                if self?.session == .idle { self?.indicator.saved("Recovered: " + url.deletingPathExtension().lastPathComponent) }
+                if self?.session == .idle { self?.indicator.saved(Lf("Recovered: %@", url.deletingPathExtension().lastPathComponent)) }
                 next()
             }
         }
@@ -443,10 +447,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func discardLecture() {
         guard let current = lecture else { return }
         let alert = NSAlert()
-        alert.messageText = "Throw away this lecture recording?"
-        alert.informativeText = "The audio and the transcript so far will be deleted."
-        alert.addButton(withTitle: "Throw Away")
-        alert.addButton(withTitle: "Keep Recording")
+        alert.messageText = L("Throw away this lecture recording?")
+        alert.informativeText = L("The audio and the transcript so far will be deleted.")
+        alert.addButton(withTitle: L("Throw Away"))
+        alert.addButton(withTitle: L("Keep Recording"))
         alert.buttons.first?.hasDestructiveAction = true
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -454,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         current.discard()
         session = .idle
         statusItem.button?.image = MenuIcon.image(recording: false)
-        indicator.flash("Lecture thrown away")
+        indicator.flash(L("Lecture thrown away"))
         scheduleIdleUnload()
     }
 
@@ -473,11 +477,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func runDictation(_ samples: [Float], style: WritingStyle) {
         transcribe(samples) { [weak self] raw in
             guard let self else { return }
-            let basic = self.prefs.applyFixes(TextCleaner.clean(raw, removeFillers: self.prefs.removeFillers && style != .exact))
+            var basic = self.prefs.applyFixes(TextCleaner.clean(raw, removeFillers: self.prefs.removeFillers && style != .exact))
+            if style != .exact { basic = TextCleaner.applyBreakWords(basic) }  // "nova línia", "punt i a part"
             let model = self.prefs.aiModel
             if !model.isEmpty, style != .exact, basic.split(separator: " ").count >= 3 {
                 Ollama.clean(basic, style: style, model: model) { ai in
-                    self.deliver(self.prefs.applyFixes(ai), style: style)
+                    // The AI may add paragraphs, but must not lose the line breaks you asked for.
+                    let breaks = { (s: String) in s.filter { $0 == "\n" }.count }
+                    self.deliver(breaks(ai) >= breaks(basic) ? self.prefs.applyFixes(ai) : basic, style: style)
                 }
             } else {
                 self.deliver(basic, style: style)
@@ -488,9 +495,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func deliver(_ text: String, style: WritingStyle, smartSpace: Bool? = nil) {
         session = .idle
         indicator.hide()
-        let final = style == .casual ? TextCleaner.dropFinalFullStop(text) : text
+        var final = style == .casual ? TextCleaner.dropFinalFullStop(text) : text
+        if style == .proper, prefs.letterLayout { final = TextCleaner.letterLayout(final) }
         guard !final.isEmpty else {
-            indicator.flash("Didn't catch that")
+            indicator.flash(L("Didn't catch that"))
             return
         }
         lastText = final
@@ -513,7 +521,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Ollama.command(instruction, selection: self.selection, model: self.prefs.aiModel) { result in
                 guard let result else {
                     self.session = .idle
-                    self.indicator.flash("The AI model didn't answer")
+                    self.indicator.flash(L("The AI model didn't answer"))
                     return
                 }
                 self.deliver(result, style: .exact, smartSpace: self.selection == nil && self.prefs.smartSpace)
@@ -564,7 +572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let head = NSMenuItem(title: "Veu: \(status)", action: nil, keyEquivalent: "")
+        let head = NSMenuItem(title: Lf("Veu: %@", status), action: nil, keyEquivalent: "")
         head.isEnabled = false
         menu.addItem(head)
         for action in Action.allCases {
@@ -574,9 +582,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
 
-        let langItem = NSMenuItem(title: "Language", action: nil, keyEquivalent: "")
+        let langItem = NSMenuItem(title: L("Language"), action: nil, keyEquivalent: "")
         let langMenu = NSMenu()
-        let auto = NSMenuItem(title: "Detect (\(prefs.autoLanguages.map(Languages.name).joined(separator: ", ")))",
+        let auto = NSMenuItem(title: Lf("Detect (%@)", prefs.autoLanguages.map(Languages.name).joined(separator: ", ")),
                               action: #selector(pickLanguage(_:)), keyEquivalent: "")
         auto.representedObject = "auto"
         auto.target = self
@@ -595,21 +603,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if let lecture {
             let mins = Int(lecture.recordedSeconds / 60)
-            menu.addItem(item("Stop lecture (\(mins) min) and save", #selector(stopLecture)))
-            menu.addItem(item(lecture.paused ? "Resume lecture" : "Pause lecture", #selector(togglePauseFromMenu)))
-            menu.addItem(item("Throw away this lecture…", #selector(discardLecture)))
+            menu.addItem(item(Lf("Stop lecture (%lld min) and save", mins), #selector(stopLecture)))
+            menu.addItem(item(lecture.paused ? L("Resume lecture") : L("Pause lecture"), #selector(togglePauseFromMenu)))
+            menu.addItem(item(L("Throw away this lecture…"), #selector(discardLecture)))
         } else {
-            menu.addItem(item("Record a lecture", #selector(startLecture)))
+            menu.addItem(item(L("Record a lecture"), #selector(startLecture)))
         }
-        menu.addItem(item("Open lectures folder", #selector(openLectures)))
+        menu.addItem(item(L("Open lectures folder"), #selector(openLectures)))
         menu.addItem(.separator())
 
-        let recentItem = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
+        let recentItem = NSMenuItem(title: L("Recent"), action: nil, keyEquivalent: "")
         let recentMenu = NSMenu()
         if prefs.history.isEmpty {
-            recentMenu.addItem(disabled(prefs.keepHistory ? "Nothing yet" : "History is off (Settings › General)"))
+            recentMenu.addItem(disabled(prefs.keepHistory ? L("Nothing yet") : L("History is off (Settings › General)")))
         } else {
-            recentMenu.addItem(disabled("Click one to copy it"))
+            recentMenu.addItem(disabled(L("Click one to copy it")))
             let timeF = DateFormatter()
             timeF.dateFormat = Calendar.current.isDateInToday(prefs.history[0].date) ? "HH:mm" : "d MMM HH:mm"
             for entry in prefs.history {
@@ -620,22 +628,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 recentMenu.addItem(it)
             }
             recentMenu.addItem(.separator())
-            recentMenu.addItem(item("Clear recent", #selector(clearHistory)))
+            recentMenu.addItem(item(L("Clear recent"), #selector(clearHistory)))
         }
         recentItem.submenu = recentMenu
         menu.addItem(recentItem)
 
-        let again = item("Paste last dictation again", #selector(pasteLast))
+        let again = item(L("Paste last dictation again"), #selector(pasteLast))
         again.isEnabled = !lastText.isEmpty
         menu.addItem(again)
-        let copy = item("Copy last dictation", #selector(copyLast))
+        let copy = item(L("Copy last dictation"), #selector(copyLast))
         copy.isEnabled = !lastText.isEmpty
         menu.addItem(copy)
         menu.addItem(.separator())
-        let settings = item("Settings…", #selector(openSettings))
+        let settings = item(L("Settings…"), #selector(openSettings))
         settings.keyEquivalent = ","
         menu.addItem(settings)
-        menu.addItem(NSMenuItem(title: "Quit Veu", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: L("Quit Veu"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
     private func item(_ title: String, _ action: Selector) -> NSMenuItem {
@@ -655,7 +663,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func copyLast() { Paster.copy(lastText) }
     @objc private func copyHistory(_ sender: NSMenuItem) {
         Paster.copy(sender.representedObject as? String ?? "")
-        indicator.flash("Copied", seconds: 0.9)
+        indicator.flash(L("Copied"), seconds: 0.9)
     }
     @objc private func clearHistory() { prefs.clearHistory() }
     @objc private func pasteLast() {
