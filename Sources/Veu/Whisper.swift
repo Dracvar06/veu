@@ -169,7 +169,7 @@ final class Whisper {
     /// Must run on `queue`.
     private func runSegments(samples: [Float], language requested: String, candidates: [String],
                              prompt: String?, timestamps: Bool, preview: Bool = false) -> ([Segment], String) {
-        guard let context else { return ([], requested) }
+        guard let context, samples.count >= 1600 else { return ([], requested) }
         let language = requested == "auto" ? detectLanguage(samples, candidates: candidates) : requested
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         params.n_threads = threads

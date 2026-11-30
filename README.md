@@ -13,7 +13,7 @@ Everything runs on your Mac. No account, no subscription, nothing sent anywhere.
 
 - **Hold to dictate.** Hold <kbd>Fn</kbd> + <kbd>Control</kbd>, speak, let go. The text is typed where your cursor is, in any app.
 - **See it as you speak.** The words appear in the notch while you talk (refreshed about twice a second). When you stop, Veu does one careful final pass and types that, so the live text never has to be undone in your app.
-- **Doesn't write down your videos.** While you dictate, the Mac's own speakers are muted, so a video or song playing isn't transcribed too; sound comes back the moment you stop. Headphones keep playing (their sound doesn't reach the mic).
+- **Doesn't write down your videos.** While you dictate, the Mac's own speakers are muted, so a video or song playing isn't transcribed too; sound comes back the moment you stop. Or choose **Keep playing** (experimental): Apple's echo cancellation, the one FaceTime uses, takes the video's sound out of what the microphone hears, so it goes quiet only for the second the canceller needs to start. Headphones are never touched (their sound doesn't reach the mic).
 - **Hands-free.** Press <kbd>Fn</kbd> + <kbd>Shift</kbd> once to start and once to stop. Pause and Stop buttons appear in the notch.
 - **Command mode.** Select some text, hold <kbd>Fn</kbd> + <kbd>Option</kbd> and say what to do: "make it shorter", "make this more formal", "translate to English". With nothing selected, it writes what you ask for.
 - **Lecture mode.** Record a whole class from the menu-bar icon. Veu transcribes it in five-minute pieces *while* it records, so a timestamped Markdown transcript (and, if you want, a small audio file) is ready seconds after you stop. Nothing is uploaded, unlike cloud note-takers. Built so a class is never lost:
@@ -40,7 +40,7 @@ Everything can be changed in **Settings** (menu-bar icon › Settings…, or <kb
 | Tab | What you can change |
 |---|---|
 | Setup | Download the speech model; allow Accessibility and the microphone |
-| General | Veu's language (English or Català), open at login, sounds, live text, muting the speakers, notch or pill, recent dictations on/off, when to free memory, reset everything |
+| General | Veu's language (English or Català), open at login, sounds, live text, what happens to videos playing on the speakers (mute, keep playing, nothing), notch or pill, recent dictations on/off, when to free memory, reset everything |
 | Keys | The key combination for each action (with a warning if two clash) |
 | Languages | One fixed language, or which languages auto-detect chooses between |
 | Writing | Remove "um/uh", automatic spaces, email line layout, the default style, a style for each app |
@@ -106,6 +106,7 @@ Handy test modes (no microphone needed):
 .build/release/Veu --transcribe some-recording.wav     # speech to text
 .build/release/Veu --preview some-recording.wav     # what the live text shows every 0.6 s
 .build/release/Veu --speakers                          # can Veu mute this Mac's speakers? (0.3 s test)
+open -n -W ~/Applications/Veu.app --args --echo-test /tmp/echo.txt   # with a video playing: normal vs echo-cancelled
 .build/release/Veu --lecture long-recording.wav           # lecture mode: 5-minute pieces, timestamps
 .build/release/Veu --clean "um so I I think we should go"
 .build/release/Veu --clean "Dear John, new line thanks. Best, Eloi" --email   # line breaks

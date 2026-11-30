@@ -251,8 +251,11 @@ struct GeneralPane: View {
             Toggle("Open Veu when I log in", isOn: Binding(get: { prefs.openAtLogin }, set: { prefs.openAtLogin = $0 }))
             Toggle("Play a sound when recording starts and stops", isOn: $prefs.sounds)
             Toggle("Show the words in the notch while you speak", isOn: $prefs.livePreview)
-            Toggle("Mute the Mac's speakers while you dictate, so videos and music aren't written down", isOn: $prefs.muteSpeakers)
-            Text("Headphones keep playing: their sound doesn't reach the microphone. Lectures never mute anything.")
+            Picker("Videos and music on the speakers while you dictate", selection: $prefs.speakerMode) {
+                ForEach(SpeakerMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.radioGroup)
+            Text("So they aren't written down. “Keep playing” uses Apple's echo cancellation (the one FaceTime uses) to take the sound out of what the microphone hears; it needs about a second to start, so the speakers are quiet for that moment. Headphones are never touched: their sound doesn't reach the microphone. Lectures never change the sound.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         Card {

@@ -11,6 +11,20 @@ enum SpeakerMute {
     private static var savedVolume: Float32?
     private static let crashKey = "speakersMutedByVeu"
 
+    /// True if any app is playing (or holding open) sound on the default output.
+    static func somethingIsPlaying() -> Bool {
+        guard let device = defaultOutput() else { return false }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var running = UInt32(0)
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &running) == noErr && running != 0
+    }
+
+    /// True if sound now comes out of speakers in the room (not headphones).
+    static var outputIsSpeaker: Bool { defaultOutput().map(isSpeaker) ?? false }
+
     /// Mutes the default output if it's a speaker in the room (built-in, a display, AirPlay).
     static func muteIfSpeakers() {
         guard mutedDevice == nil, let device = defaultOutput(), isSpeaker(device) else { return }

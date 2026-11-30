@@ -7,39 +7,88 @@ final class AudioRecorder {
     static let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
                                             channels: 1, interleaved: false)!
 
+    /// The microphone as it is (starts instantly).
     private var engine: AVAudioEngine?
-    private var converter: AVAudioConverter?
+    /// The microphone with Apple's echo cancellation (takes ~1.5 s to start, so it takes over
+    /// from `engine` once it's ready).
+    private var echoEngine: AVAudioEngine?
+    private var useEcho = false
+    /// Bumped on every start/stop so a slow echo start that arrives too late is thrown away.
+    private var generation = 0
     private var samples: [Float] = []
     private let lock = NSLock()
 
     /// Latest loudness, 0...1, for the little level meter.
     private(set) var level: Float = 0
 
-    var isRecording: Bool { engine != nil }
+    var isRecording: Bool { engine != nil || echoEngine != nil }
     /// While paused the microphone stays open but nothing is kept.
     var paused = false
 
     func start() throws {
-        stopEngine()
+        stopEngines()
         lock.lock(); samples.removeAll(keepingCapacity: true); lock.unlock()
         level = 0
         paused = false
+        engine = try makeEngine(echo: false, gen: generation)
+    }
 
+    /// "Keep playing": starts Apple's echo cancellation (the one FaceTime uses) in the
+    /// background and switches the recording over to it when it's ready, so sound playing on
+    /// the speakers is taken out of the microphone. `ready(true)` is called on the main thread
+    /// once it has taken over (`ready(false)` if it couldn't start).
+    func startEchoCancellation(ready: @escaping (Bool) -> Void) {
+        let gen = generation
+        DispatchQueue.global(qos: .userInitiated).async {
+            let started = Date()
+            let echo: AVAudioEngine?
+            do { echo = try self.makeEngine(echo: true, gen: gen) } catch {
+                Log.write("echo cancellation failed: \(error.localizedDescription)")
+                echo = nil
+            }
+            DispatchQueue.main.async {
+                guard let echo else { return ready(false) }
+                guard gen == self.generation, self.engine != nil else {  // you already stopped
+                    echo.inputNode.removeTap(onBus: 0)
+                    echo.stop()
+                    return
+                }
+                self.echoEngine = echo
+                self.useEcho = true
+                self.engine?.inputNode.removeTap(onBus: 0)
+                self.engine?.stop()
+                self.engine = nil
+                Log.write("echo cancellation on after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+                ready(true)
+            }
+        }
+    }
+
+    private func makeEngine(echo: Bool, gen: Int) throws -> AVAudioEngine {
         let engine = AVAudioEngine()
+        if echo {
+            try engine.inputNode.setVoiceProcessingEnabled(true)
+            engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+        }
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw NSError(domain: "Veu", code: 1, userInfo: [NSLocalizedDescriptionKey: L("No microphone input")])
         }
-        let converter = AVAudioConverter(from: inputFormat, to: Self.targetFormat)
-        self.converter = converter
-
+        // With echo cancellation the cleaned voice is the first channel; the others are raw mics.
+        var mono: AVAudioFormat?
+        if echo, inputFormat.channelCount > 1 {
+            mono = AVAudioFormat(standardFormatWithSampleRate: inputFormat.sampleRate, channels: 1)
+        }
+        let converter = AVAudioConverter(from: mono ?? inputFormat, to: Self.targetFormat)
         input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
-            self?.append(buffer)
+            guard let self, gen == self.generation, echo == self.useEcho else { return }
+            self.append(buffer, mono: mono, converter: converter)
         }
         engine.prepare()
         try engine.start()
-        self.engine = engine
+        return engine
     }
 
     /// The last `seconds` of audio so far, without stopping (for the live preview).
@@ -51,25 +100,35 @@ final class AudioRecorder {
 
     /// Stops and returns everything recorded.
     func stop() -> [Float] {
-        stopEngine()
+        stopEngines()
         lock.lock(); defer { lock.unlock() }
         let out = samples
         samples.removeAll()
         return out
     }
 
-    private func stopEngine() {
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+    private func stopEngines() {
+        generation += 1
+        for e in [engine, echoEngine].compactMap({ $0 }) {
+            e.inputNode.removeTap(onBus: 0)
+            e.stop()
         }
         engine = nil
+        echoEngine = nil
+        useEcho = false
     }
 
-    private func append(_ buffer: AVAudioPCMBuffer) {
+    private func append(_ buffer: AVAudioPCMBuffer, mono: AVAudioFormat?, converter: AVAudioConverter?) {
         if paused {
             level = 0
             return
+        }
+        var buffer = buffer
+        if let mono, let one = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength),
+           let from = buffer.floatChannelData?[0], let to = one.floatChannelData?[0] {
+            to.update(from: from, count: Int(buffer.frameLength))
+            one.frameLength = buffer.frameLength
+            buffer = one
         }
         guard let converted = Self.convert(buffer, with: converter) else { return }
         // Loudness for the meter (RMS, scaled so normal speech fills it).

@@ -38,6 +38,19 @@ struct WordEntry: Codable, Identifiable, Equatable {
     }
 }
 
+/// What happens to sound playing on the Mac's speakers while you dictate.
+enum SpeakerMode: String, CaseIterable, Identifiable {
+    case keepPlaying, mute, off
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .keepPlaying: return L("Keep playing, and remove it from what Veu hears (experimental)")
+        case .mute: return L("Mute the speakers while you dictate")
+        case .off: return L("Do nothing")
+        }
+    }
+}
+
 enum IndicatorPlacement: String, CaseIterable, Identifiable {
     case automatic, pill
     var id: String { rawValue }
@@ -79,8 +92,8 @@ final class Prefs: ObservableObject {
     @Published var sounds: Bool { didSet { d.set(sounds, forKey: "sounds") } }
     /// Show the words in the notch while you speak.
     @Published var livePreview: Bool { didSet { d.set(livePreview, forKey: "livePreview") } }
-    /// Mute the Mac's speakers while dictating (headphones keep playing).
-    @Published var muteSpeakers: Bool { didSet { d.set(muteSpeakers, forKey: "muteSpeakers") } }
+    /// Sound on the Mac's speakers while dictating (headphones are never touched).
+    @Published var speakerMode: SpeakerMode { didSet { d.set(speakerMode.rawValue, forKey: "speakerMode") } }
     @Published var placement: IndicatorPlacement { didSet { d.set(placement.rawValue, forKey: "placement") } }
 
     // Memory
@@ -152,7 +165,8 @@ final class Prefs: ObservableObject {
         letterLayout = d.object(forKey: "letterLayout") as? Bool ?? true
         sounds = d.object(forKey: "sounds") as? Bool ?? true
         livePreview = d.object(forKey: "livePreview") as? Bool ?? true
-        muteSpeakers = d.object(forKey: "muteSpeakers") as? Bool ?? true
+        speakerMode = SpeakerMode(rawValue: d.string(forKey: "speakerMode") ?? "")
+            ?? ((d.object(forKey: "muteSpeakers") as? Bool) == false ? .off : .mute)
         placement = IndicatorPlacement(rawValue: d.string(forKey: "placement") ?? "") ?? .automatic
         idleMinutes = d.object(forKey: "idleMinutes") as? Int ?? 10
         lectureFolder = d.string(forKey: "lectureFolder") ?? Self.defaultLectureFolder
@@ -203,7 +217,7 @@ final class Prefs: ObservableObject {
 
     func resetAll() {
         for key in ["shortcuts", "language", "autoLanguages", "aiModel", "styles", "defaultStyle", "removeFillers",
-                    "smartSpace", "letterLayout", "sounds", "livePreview", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
+                    "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
                     "keepLectureAudio"] {
             d.removeObject(forKey: key)
         }
@@ -220,7 +234,7 @@ final class Prefs: ObservableObject {
         letterLayout = true
         sounds = true
         livePreview = true
-        muteSpeakers = true
+        speakerMode = .mute
         placement = .automatic
         idleMinutes = 10
     }

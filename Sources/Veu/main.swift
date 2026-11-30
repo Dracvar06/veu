@@ -47,6 +47,43 @@ if let out = arg(after: "--render-notch") {
     exit(0)
 }
 
+// `open -n -W Veu.app --args --echo-test OUT.txt` while something plays on the speakers:
+// records 4 s normally, then switches on echo cancellation and records 5 s more, and
+// writes what Whisper heard in each part.
+if let out = arg(after: "--echo-test") {
+    let whisper = Whisper()
+    let recorder = AudioRecorder()
+    var report = ""
+    func line(_ s: String) { report += s + "\n"; try? report.write(toFile: out, atomically: true, encoding: .utf8) }
+    runTest { done in
+        whisper.load(path: Settings.modelURL.path) { _ in
+            line("playing=\(SpeakerMute.somethingIsPlaying()) speaker=\(SpeakerMute.outputIsSpeaker)")
+            do { try recorder.start() } catch { line("mic failed: \(error)"); return done() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                let normal = recorder.snapshot(lastSeconds: 4)
+                let t0 = Date()
+                recorder.startEchoCancellation { ok in
+                    line("echo cancellation ok=\(ok) after \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+                    let before = recorder.snapshot(lastSeconds: 60).count
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                        let all = recorder.stop()
+                        let cancelled = Array(all.suffix(all.count - before))
+                        line(String(format: "loudness normal=%.4f cancelled=%.4f", AudioRecorder.rms(normal), AudioRecorder.rms(cancelled)))
+                        whisper.transcribe(samples: normal, language: "en", prompt: nil) { a, _ in
+                            line("normal heard: \(a.trimmingCharacters(in: .whitespaces))")
+                            whisper.transcribe(samples: cancelled, language: "en", prompt: nil) { b, _ in
+                                line("cancelled heard: \(b.trimmingCharacters(in: .whitespaces))")
+                                whisper.unload(wait: true)
+                                done()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 if args.contains("--speakers") {
     SpeakerMute.selfTest()
     exit(0)
@@ -346,6 +383,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var previewTimer: Timer?
     private var warmTimer: Timer?
+    /// "Keep playing": echo cancellation has taken over, so the speakers are on again.
+    private var echoOn = false
     /// Decided by the first previews so later ones don't detect the language every time.
     private var previewLanguage: String?
 
@@ -389,6 +428,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             indicator.flash(L("Command mode needs an AI model (Settings › AI)"), seconds: 2.4)
             return
         }
+        // Something playing on the speakers? Keep it playing and cancel it, or mute it.
+        let speakers = prefs.speakerMode != .off && SpeakerMute.outputIsSpeaker
+        let keepPlaying = speakers && prefs.speakerMode == .keepPlaying && SpeakerMute.somethingIsPlaying()
+        echoOn = false
         do {
             try recorder.start()
         } catch {
@@ -415,10 +458,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.image = MenuIcon.image(recording: true)
         indicator.show(action == .command ? .command : action == .handsFree ? .handsFree : .listening)
         if prefs.livePreview { startLivePreview() }
-        if prefs.muteSpeakers {
-            // After the start sound has played.
+        if speakers {
+            // After the start sound has played. "Keep playing" mutes too, but only for the
+            // ~1.5 s echo cancellation takes to start; then the sound comes back.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                if case .recording = self?.session { SpeakerMute.muteIfSpeakers() }
+                guard let self, case .recording = self.session, !self.echoOn else { return }
+                SpeakerMute.muteIfSpeakers()
+            }
+        }
+        if keepPlaying {
+            recorder.startEchoCancellation { [weak self] ok in
+                guard let self, ok, case .recording = self.session else { return }
+                self.echoOn = true
+                SpeakerMute.restore()
             }
         }
     }
