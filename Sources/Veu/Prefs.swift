@@ -147,6 +147,8 @@ final class Prefs: ObservableObject {
     // Lectures
     @Published var lectureFolder: String { didSet { d.set(lectureFolder, forKey: "lectureFolder") } }
     @Published var keepLectureAudio: Bool { didSet { d.set(keepLectureAudio, forKey: "keepLectureAudio") } }
+    /// Starting a lecture again within this many minutes of stopping adds it to the last one (0 = never).
+    @Published var lectureContinueMinutes: Int { didSet { d.set(lectureContinueMinutes, forKey: "lectureContinueMinutes") } }
 
     static var defaultLectureFolder: String {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -193,6 +195,7 @@ final class Prefs: ObservableObject {
         idleMinutes = d.object(forKey: "idleMinutes") as? Int ?? 10
         lectureFolder = d.string(forKey: "lectureFolder") ?? Self.defaultLectureFolder
         keepLectureAudio = d.object(forKey: "keepLectureAudio") as? Bool ?? true
+        lectureContinueMinutes = d.object(forKey: "lectureContinueMinutes") as? Int ?? 5
         words = Self.loadWords()
         learnCorrections = d.object(forKey: "learnCorrections") as? Bool ?? true
         keepHistory = d.object(forKey: "keepHistory") as? Bool ?? true
@@ -297,11 +300,12 @@ final class Prefs: ObservableObject {
     func resetAll() {
         for key in ["shortcuts", "language", "autoLanguages", "aiModel", "styles", "defaultStyle", "removeFillers",
                     "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "echoAlwaysReady", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
-                    "keepLectureAudio"] {
+                    "keepLectureAudio", "lectureContinueMinutes"] {
             d.removeObject(forKey: key)
         }
         lectureFolder = Self.defaultLectureFolder
         keepLectureAudio = true
+        lectureContinueMinutes = 5
         shortcuts = Dictionary(uniqueKeysWithValues: Action.allCases.map { ($0, $0.defaultCombo) })
         language = "auto"
         autoLanguages = Self.defaultAutoLanguages()

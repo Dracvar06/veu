@@ -398,6 +398,143 @@ final class LectureSession {
                          : String(format: "%02d:%02d", s / 60, s % 60)
     }
 
+    // MARK: Continuing a lecture (you stopped and started again a few minutes later)
+
+    /// Adds a just-finished `part` to the end of the lecture `previous`: the text with its times
+    /// moved on (so they match the joined audio), a note for the gap, and the audio appended.
+    /// The part's own files go to the Trash once everything is joined. `done(true)` on success.
+    static func join(part: URL, into previous: URL, gapFrom: Date, gapTo: Date,
+                     done: @escaping (Bool) -> Void) {
+        let folder = previous.deletingLastPathComponent()
+        let partAudio = folder.appendingPathComponent(part.deletingPathExtension().lastPathComponent + ".m4a")
+        let partWorking = folder.appendingPathComponent(part.deletingPathExtension().lastPathComponent + " (recording).caf")
+        let prevAudio = folder.appendingPathComponent(previous.deletingPathExtension().lastPathComponent + ".m4a")
+        // The part's audio is still being converted for a moment after the text is ready.
+        waitUntil({ !FileManager.default.fileExists(atPath: partWorking.path) }, timeout: 120) {
+            Task {
+                let hasAudio = FileManager.default.fileExists(atPath: partAudio.path)
+                    && FileManager.default.fileExists(atPath: prevAudio.path)
+                // Where the part starts in the joined lecture: the length of what's there already.
+                var offset = headerDuration(of: previous) ?? 0
+                if hasAudio, let d = try? await AVURLAsset(url: prevAudio).load(.duration), d.seconds > 0 {
+                    offset = d.seconds
+                }
+                let partLength = headerDuration(of: part) ?? 0
+                guard let text = joinedTranscript(previous: previous, part: part, offset: offset,
+                                                  total: offset + partLength, gapFrom: gapFrom, gapTo: gapTo)
+                else { return await MainActor.run { done(false) } }
+                if hasAudio {
+                    guard await joinAudio(prevAudio, partAudio) else {
+                        Log.write("lecture continue: couldn't join the audio; kept the parts separate")
+                        return await MainActor.run { done(false) }
+                    }
+                }
+                do {
+                    try text.write(to: previous, atomically: true, encoding: .utf8)
+                } catch {
+                    return await MainActor.run { done(false) }
+                }
+                for url in [part, partAudio] where FileManager.default.fileExists(atPath: url.path) {
+                    try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                }
+                Log.write("lecture continued: \(part.lastPathComponent) joined at \(clock(offset))")
+                await MainActor.run { done(true) }
+            }
+        }
+    }
+
+    private static func waitUntil(_ condition: @escaping () -> Bool, timeout: Double, then: @escaping () -> Void) {
+        if condition() || timeout <= 0 { return then() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { waitUntil(condition, timeout: timeout - 0.5, then: then) }
+    }
+
+    /// The "duration" in a transcript's header, in seconds.
+    static func headerDuration(of transcript: URL) -> Double? {
+        guard let text = try? String(contentsOf: transcript, encoding: .utf8),
+              let line = text.split(separator: "\n").first(where: { $0.hasPrefix("duration: ") }) else { return nil }
+        return seconds(line.dropFirst("duration: ".count).trimmingCharacters(in: CharacterSet(charactersIn: "\" ")))
+    }
+
+    /// "1:02:03" or "02:03" -> seconds.
+    static func seconds(_ clock: String) -> Double? {
+        let parts = clock.split(separator: ":").compactMap { Double($0) }
+        guard parts.count >= 2 else { return nil }
+        return parts.reduce(0) { $0 * 60 + $1 }
+    }
+
+    /// The previous lecture's file with the part added at the end (header updated), or nil.
+    static func joinedTranscript(previous: URL, part: URL, offset: Double, total: Double,
+                                 gapFrom: Date, gapTo: Date) -> String? {
+        guard var head = try? String(contentsOf: previous, encoding: .utf8),
+              let partText = try? String(contentsOf: part, encoding: .utf8),
+              let bodyStart = partText.range(of: "\n# ")?.upperBound,
+              let lineEnd = partText[bodyStart...].firstIndex(of: "\n") else { return nil }
+        var body = String(partText[lineEnd...])
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.hasPrefix("> ") }  // the part's own notes ("finished from the saved audio")
+            .joined(separator: "\n")
+        // Move every **[mm:ss]** on by `offset`.
+        let regex = try! NSRegularExpression(pattern: #"\*\*\[((?:\d+:)?\d+:\d+)\]\*\*"#)
+        let ns = body as NSString
+        var shifted = ""
+        var last = 0
+        for m in regex.matches(in: body, range: NSRange(location: 0, length: ns.length)) {
+            shifted += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            let t = seconds(ns.substring(with: m.range(at: 1))) ?? 0
+            shifted += "**[\(clock(offset + t))]**"
+            last = m.range.location + m.range.length
+        }
+        shifted += ns.substring(from: last)
+        body = shifted.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Header: the new length, and how many parts it's made of.
+        var lines = head.components(separatedBy: "\n")
+        if let i = lines.firstIndex(where: { $0.hasPrefix("duration: ") }) { lines[i] = "duration: \"\(clock(total))\"" }
+        if let i = lines.firstIndex(where: { $0.hasPrefix("parts: ") }) {
+            lines[i] = "parts: \((Int(lines[i].dropFirst(7)) ?? 1) + 1)"
+        } else if let i = lines.firstIndex(where: { $0.hasPrefix("transcribed: ") }) {
+            lines.insert("parts: 2", at: i + 1)
+        }
+        head = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let timeF = DateFormatter()
+        timeF.dateFormat = "HH:mm"
+        let gap = Lf("Not recorded from %@ to %@.", timeF.string(from: gapFrom), timeF.string(from: gapTo))
+        return head + "\n\n> " + gap + "\n\n" + body + "\n"
+    }
+
+    /// Appends `second` to the audio file `first` (replacing it). False if anything fails;
+    /// `first` is only replaced once the joined file is complete.
+    static func joinAudio(_ first: URL, _ second: URL) async -> Bool {
+        let composition = AVMutableComposition()
+        guard let track = composition.addMutableTrack(withMediaType: .audio,
+                                                      preferredTrackID: kCMPersistentTrackID_Invalid) else { return false }
+        var at = CMTime.zero
+        for url in [first, second] {
+            let asset = AVURLAsset(url: url)
+            guard let source = try? await asset.loadTracks(withMediaType: .audio).first,
+                  let duration = try? await asset.load(.duration),
+                  (try? track.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: source, at: at)) != nil
+            else { return false }
+            at = at + duration
+        }
+        guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else { return false }
+        let joined = first.deletingLastPathComponent().appendingPathComponent(".joining " + first.lastPathComponent)
+        try? FileManager.default.removeItem(at: joined)
+        export.outputURL = joined
+        export.outputFileType = .m4a
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in export.exportAsynchronously { c.resume() } }
+        guard export.status == .completed else {
+            try? FileManager.default.removeItem(at: joined)
+            return false
+        }
+        do {
+            _ = try FileManager.default.replaceItemAt(first, withItemAt: joined)
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: joined)
+            return false
+        }
+    }
+
     // MARK: Recovery (Veu was closed or crashed during a lecture)
 
     /// Lectures whose transcript never got finished, with the audio to finish them from.

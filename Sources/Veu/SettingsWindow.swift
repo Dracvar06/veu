@@ -554,6 +554,13 @@ struct LecturesPane: View {
             }
             Hint(text: L("Tip: pick a folder inside your notes app (like an Obsidian vault) to find lectures with your notes."))
             Toggle("Also keep the audio (about 25 MB per hour)", isOn: $prefs.keepLectureAudio)
+            Picker("If you start again soon after stopping", selection: $prefs.lectureContinueMinutes) {
+                Text("Start a new lecture").tag(0)
+                Text("Continue the last one (within 2 min)").tag(2)
+                Text("Continue the last one (within 5 min)").tag(5)
+                Text("Continue the last one (within 8 min)").tag(8)
+            }
+            Hint(text: L("Continuing adds the new part to the end of the last lecture (text and audio), with a note where recording stopped."))
         }
         if !recent.isEmpty {
             Card {

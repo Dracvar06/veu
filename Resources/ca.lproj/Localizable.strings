@@ -214,3 +214,13 @@
 "Add to words" = "Afegeix-la";
 "Add it to your words" = "Afegeix-la a les teves paraules";
 "Starting the lecture…" = "Començant la classe…";
+
+/* Continuing a lecture */
+"If you start again soon after stopping" = "Si tornes a començar poc després d'aturar";
+"Start a new lecture" = "Comença una classe nova";
+"Continue the last one (within 2 min)" = "Continua l'última (en menys de 2 min)";
+"Continue the last one (within 5 min)" = "Continua l'última (en menys de 5 min)";
+"Continue the last one (within 8 min)" = "Continua l'última (en menys de 8 min)";
+"Continuing adds the new part to the end of the last lecture (text and audio), with a note where recording stopped." = "Continuar afegeix la part nova al final de l'última classe (text i àudio), amb una nota on es va aturar la gravació.";
+"Not recorded from %@ to %@." = "No gravat de %@ a %@.";
+"Continuing %@" = "Continuant %@";

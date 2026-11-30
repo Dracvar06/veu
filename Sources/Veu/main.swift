@@ -22,6 +22,21 @@ func runTest(_ body: (@escaping () -> Void) -> Void) -> Never {
 
 // `Veu --render-notch out.png`: draws the notch view offscreen (for checking the design
 // and for the README) without touching the screen.
+// `Veu --join previous.md part.md`: adds a lecture part to the end of another (files are changed!).
+if let previous = arg(after: "--join"), let part = arg(after: previous) {
+    let done = DispatchSemaphore(value: 0)
+    let from = Date(timeIntervalSinceNow: -120), to = Date()
+    DispatchQueue.main.async {
+        LectureSession.join(part: URL(fileURLWithPath: part), into: URL(fileURLWithPath: previous),
+                            gapFrom: from, gapTo: to) { ok in
+            print("joined: \(ok)")
+            done.signal()
+        }
+    }
+    DispatchQueue.global().async { done.wait(); exit(0) }
+    RunLoop.main.run()
+}
+
 // `Veu --click-test`: shows a card for a moment; prints the window and the part that takes clicks.
 if args.contains("--click-test") {
     MainActor.assumeIsolated {
@@ -380,6 +395,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var selection: String?
     private var lecture: LectureSession?
     private var lastLecture: URL?
+    /// The last lecture you stopped and when, so starting again soon continues it.
+    private var lastLectureStop: (url: URL, at: Date)?
+    /// While recording a part that will be added to an earlier lecture: that lecture.
+    private var continuing: (url: URL, stoppedAt: Date)?
     /// What the Copy button on the notch card copies.
     private var cardText = ""
     private var lastText = "" { didSet { SettingsWindowController.shared.state.lastDictation = lastText } }
@@ -747,6 +766,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let new = try LectureSession(whisper: whisper)
             try new.start()
             lecture = new
+            continuing = nil
+            if prefs.lectureContinueMinutes > 0, let last = lastLectureStop,
+               Date().timeIntervalSince(last.at) < Double(prefs.lectureContinueMinutes) * 60,
+               FileManager.default.fileExists(atPath: last.url.path) {
+                continuing = (last.url, last.at)
+            }
         } catch {
             indicator.flash(Lf("Couldn't start: %@", error.localizedDescription), seconds: 3)
             Log.write("lecture start failed: \(error.localizedDescription)")
@@ -756,6 +781,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         play("Tink")
         statusItem.button?.image = MenuIcon.image(recording: true)
         indicator.show(.lecture)
+        if let continuing {
+            indicator.lectureNote(Lf("Continuing %@", continuing.url.deletingPathExtension().lastPathComponent))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                if self?.lecture != nil { self?.indicator.lectureNote(nil) }
+            }
+        }
     }
 
     @objc private func stopLecture() {
@@ -765,12 +796,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         play("Pop")
         statusItem.button?.image = MenuIcon.image(recording: false)
         indicator.show(.writing)
+        let stoppedAt = Date()
+        let target = continuing
+        continuing = nil
         current.stop { [weak self] url in
             guard let self else { return }
-            self.lastLecture = url
-            self.cardText = LectureSession.plainText(of: url)
-            self.indicator.saved(url.deletingPathExtension().lastPathComponent)
-            self.scheduleIdleUnload()
+            func saved(_ lecture: URL) {
+                self.lastLecture = lecture
+                self.lastLectureStop = (lecture, stoppedAt)
+                self.cardText = LectureSession.plainText(of: lecture)
+                self.indicator.saved(lecture.deletingPathExtension().lastPathComponent)
+                self.scheduleIdleUnload()
+            }
+            guard let target else { return saved(url) }
+            // Started again soon after stopping: add this part to the end of that lecture.
+            LectureSession.join(part: url, into: target.url, gapFrom: target.stoppedAt, gapTo: current.started) { ok in
+                saved(ok ? target.url : url)
+            }
         }
     }
 
