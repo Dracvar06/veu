@@ -26,7 +26,8 @@ if let out = arg(after: "--render-notch") {
         model.notch = CGSize(width: 185, height: 32)
         model.open = true
         model.level = 0.7
-        model.state = args.contains("--result")
+        model.state = args.contains("--saved") ? .saved("Lecture 2026-11-30 10-05")
+            : args.contains("--result")
             ? .result("Moltes felicitats, Claude. Ha funcionat perfectament i ara ho provem al Finder.")
             : .handsFree
         let size = model.panelSize
@@ -78,7 +79,7 @@ if let path = arg(after: "--lecture") {
     runTest { done in
         whisper.load(path: Settings.modelURL.path) { _ in
             let start = Date()
-            LectureSession.transcribeFile(URL(fileURLWithPath: path), whisper: whisper) { segs in
+            LectureSession.transcribeFile(URL(fileURLWithPath: path), whisper: whisper) { segs, _, _ in
                 for s in segs { print("[\(LectureSession.clock(s.start))] \(s.text.trimmingCharacters(in: .whitespaces))") }
                 print("segments: \(segs.count), time: \(Int(Date().timeIntervalSince(start))) s")
                 whisper.unload(wait: true)
@@ -138,6 +139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var selection: String?
     private var lecture: LectureSession?
     private var lastLecture: URL?
+    /// What the Copy button on the notch card copies.
+    private var cardText = ""
     private var lastText = "" { didSet { SettingsWindowController.shared.state.lastDictation = lastText } }
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -152,13 +155,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         indicator.onStop = { [weak self] in
             if self?.lecture != nil { self?.stopLecture() } else { self?.finish() }
         }
-        indicator.onOpen = { [weak self] in
-            if let url = self?.lastLecture { NSWorkspace.shared.open(url) }
-            self?.indicator.hide()
-        }
+        indicator.onDismiss = { [weak self] in self?.indicator.hide() }
         indicator.onCopy = { [weak self] in
             guard let self else { return }
-            Paster.copy(self.lastText)
+            Paster.copy(self.cardText)
             self.indicator.flash("Copied", seconds: 0.9)
         }
         hotkey.onPress = { [weak self] in self?.pressed($0) }
@@ -171,10 +171,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass),
                                                      andEventID: AEEventID(kAEGetURL))
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.willSleep() }
+        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.didWake() }
         ModelManager.shared.reuseExistingCopy()
         if ModelManager.shared.isReady {
             loadModelIfNeeded()
             scheduleIdleUnload()
+            recoverUnfinishedLectures()
         } else {
             status = "Needs the speech model"
         }
@@ -257,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func cancelled(escape: Bool) {
+        if escape, session == .idle, indicator.isShowingCard { return indicator.hide() }
         guard case .recording(let action) = session, action != .lecture else { return }  // Esc never throws a lecture away
         // Fn + Shift + arrow is a text-selection shortcut: if a key follows right after
         // starting hands-free, that's what you meant, so quietly stop.
@@ -314,7 +319,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func togglePause() {
         if let lecture {
-            lecture.paused.toggle()
+            if lecture.paused { lecture.resume() } else { lecture.paused = true }
+            indicator.lectureNote(nil)
             indicator.setPaused(lecture.paused)
             return
         }
@@ -383,12 +389,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         current.stop { [weak self] url in
             guard let self else { return }
             self.lastLecture = url
+            self.cardText = LectureSession.plainText(of: url)
             self.indicator.saved(url.deletingPathExtension().lastPathComponent)
             self.scheduleIdleUnload()
         }
     }
 
     @objc private func togglePauseFromMenu() { togglePause() }
+
+    /// Closing the lid: a lecture pauses (what's recorded is transcribed first); a short
+    /// dictation is cancelled so nothing gets typed somewhere unexpected after waking.
+    private func willSleep() {
+        if let lecture {
+            lecture.willSleep()
+            indicator.setPaused(true)
+        } else if case .recording = session {
+            _ = recorder.stop()
+            session = .idle
+            statusItem.button?.image = MenuIcon.image(recording: false)
+            indicator.hide()
+        }
+    }
+
+    /// Opening the lid: the lecture stays paused and asks what to do, so it never records
+    /// by itself somewhere else (say, at home after class).
+    private func didWake() {
+        guard let lecture else { return }
+        lecture.didWake()
+        indicator.show(.lecture)
+        indicator.setPaused(true)
+        indicator.lectureNote("Paused while the Mac slept")
+        play("Tink")
+    }
+
+    /// Finishes lectures that were interrupted (Veu quit or crashed) from their saved audio.
+    private func recoverUnfinishedLectures() {
+        var queue = LectureSession.unfinished(in: prefs.lectureFolderURL)
+        guard !queue.isEmpty else { return }
+        func next() {
+            guard !queue.isEmpty else { return scheduleIdleUnload() }
+            let item = queue.removeFirst()
+            idleUnload?.cancel()
+            LectureSession.recover(transcript: item.transcript, audio: item.audio, whisper: whisper) { [weak self] url in
+                self?.lastLecture = url
+                self?.cardText = LectureSession.plainText(of: url)
+                if self?.session == .idle { self?.indicator.saved("Recovered: " + url.deletingPathExtension().lastPathComponent) }
+                next()
+            }
+        }
+        next()
+    }
 
     @objc private func discardLecture() {
         guard let current = lecture else { return }
@@ -444,9 +494,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         lastText = final
+        prefs.addHistory(final)
         Paster.paste(final, smartSpace: smartSpace ?? prefs.smartSpace) { [weak self] landed in
             // No text box took it (e.g. you were on the desktop): show it with a Copy button.
-            if !landed { self?.indicator.offer(final) }
+            if !landed {
+                self?.cardText = final
+                self?.indicator.offer(final)
+            }
         }
     }
 
@@ -482,8 +536,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Log.write("ignored \(comps.host ?? "?") link: test hooks are off")
             return
         }
-        if comps.host == "lecture" {  // veu://lecture/start, veu://lecture/stop
-            return comps.path == "/stop" ? stopLecture() : startLecture()
+        if comps.host == "lecture" {  // veu://lecture/start, /stop, /sleep, /wake, /resume
+            switch comps.path {
+            case "/stop": return stopLecture()
+            case "/sleep": return willSleep()      // pretend the lid closed
+            case "/wake": return didWake()         // pretend the lid opened
+            case "/resume": return togglePause()
+            default: return startLecture()
+            }
         }
         guard comps.host == "transcribe",
               let file = comps.queryItems?.first(where: { $0.name == "file" })?.value,
@@ -544,6 +604,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Open lectures folder", #selector(openLectures)))
         menu.addItem(.separator())
 
+        let recentItem = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
+        let recentMenu = NSMenu()
+        if prefs.history.isEmpty {
+            recentMenu.addItem(disabled(prefs.keepHistory ? "Nothing yet" : "History is off (Settings › General)"))
+        } else {
+            recentMenu.addItem(disabled("Click one to copy it"))
+            let timeF = DateFormatter()
+            timeF.dateFormat = Calendar.current.isDateInToday(prefs.history[0].date) ? "HH:mm" : "d MMM HH:mm"
+            for entry in prefs.history {
+                let preview = entry.text.count > 60 ? String(entry.text.prefix(60)) + "…" : entry.text
+                let it = item("\(timeF.string(from: entry.date))   \(preview)", #selector(copyHistory(_:)))
+                it.representedObject = entry.text
+                it.toolTip = entry.text
+                recentMenu.addItem(it)
+            }
+            recentMenu.addItem(.separator())
+            recentMenu.addItem(item("Clear recent", #selector(clearHistory)))
+        }
+        recentItem.submenu = recentMenu
+        menu.addItem(recentItem)
+
         let again = item("Paste last dictation again", #selector(pasteLast))
         again.isEnabled = !lastText.isEmpty
         menu.addItem(again)
@@ -572,6 +653,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func pickLanguage(_ sender: NSMenuItem) { prefs.language = sender.representedObject as? String ?? "auto" }
     @objc private func openSettings() { SettingsWindowController.shared.show() }
     @objc private func copyLast() { Paster.copy(lastText) }
+    @objc private func copyHistory(_ sender: NSMenuItem) {
+        Paster.copy(sender.representedObject as? String ?? "")
+        indicator.flash("Copied", seconds: 0.9)
+    }
+    @objc private func clearHistory() { prefs.clearHistory() }
     @objc private func pasteLast() {
         // Wait for the menu to close and focus to return to your app.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Paster.paste(self.lastText) }

@@ -14,12 +14,17 @@ Everything runs on your Mac. No account, no subscription, nothing sent anywhere.
 - **Hold to dictate.** Hold <kbd>Fn</kbd> + <kbd>Control</kbd>, speak, let go. The text is typed where your cursor is, in any app.
 - **Hands-free.** Press <kbd>Fn</kbd> + <kbd>Shift</kbd> once to start and once to stop. Pause and Stop buttons appear in the notch.
 - **Command mode.** Select some text, hold <kbd>Fn</kbd> + <kbd>Option</kbd> and say what to do: "make it shorter", "make this more formal", "translate to English". With nothing selected, it writes what you ask for.
-- **Lecture mode.** Record a whole class from the menu-bar icon. Veu transcribes it in five-minute pieces *while* it records, so a timestamped Markdown transcript (and, if you want, a small audio file) is ready seconds after you stop. Your Mac stays awake, and a stray Esc can't throw the recording away. Nothing is uploaded, unlike cloud note-takers.
+- **Lecture mode.** Record a whole class from the menu-bar icon. Veu transcribes it in five-minute pieces *while* it records, so a timestamped Markdown transcript (and, if you want, a small audio file) is ready seconds after you stop. Nothing is uploaded, unlike cloud note-takers. Built so a class is never lost:
+  - closing the lid pauses the lecture (what was said so far is transcribed first); when you open it, Veu asks *Resume* or *Stop & save* instead of recording somewhere else by itself,
+  - the audio is saved to disk as it's recorded, in a format that survives even a crash, and an unfinished lecture is finished from it the next time Veu opens,
+  - the microphone is restarted if macOS stops it (waking up, AirPods connecting),
+  - a stray Esc can't throw the recording away, and the Mac doesn't fall asleep by itself while recording.
 - **Lives in the notch.** Like boringNotch, Veu grows out of the MacBook notch while it works, then disappears. On screens without a notch it's a small pill. When it isn't working it has no windows at all, so nothing shows up in Mission Control.
 - **A style per app.** Casual in WhatsApp, Telegram and Messages; proper sentences in Mail and Pages; exactly what you said in Terminal and code editors. You can change any of them.
 - **Your words, spelled your way.** Add names and words ("Claude", "Raspberry Pi", your friends' names) and the wrong spellings Whisper sometimes uses, and Veu fixes them every time.
 - **Speaks your languages.** Whisper understands about 100 languages. In auto mode Veu chooses only between the languages *you* tick, so it never mistakes your Catalan for Spanish.
-- **Never loses what you said.** If no text box takes the text (say you were on the desktop), it shows up in the notch with a **Copy** button. Your clipboard is always put back as it was.
+- **Never loses what you said.** If no text box takes the text (say you were on the desktop), it waits in the notch with a **Copy** button until you copy it (or close it with ✕ or Esc). Your clipboard is always put back as it was.
+- **Recent.** Your last 10 dictations are in the menu-bar icon › Recent; click one to copy it. Kept only on your Mac, and you can turn it off.
 - **Light.** About 60 MB of memory while resting. The speech model loads while you start talking, and frees its memory after a while (you choose how long).
 
 <p align="center"><img src="docs/notch-copy.png" width="420" alt="Text that had nowhere to go, shown in the notch with a Copy button"></p>
@@ -31,7 +36,7 @@ Everything can be changed in **Settings** (menu-bar icon › Settings…, or <kb
 | Tab | What you can change |
 |---|---|
 | Setup | Download the speech model; allow Accessibility and the microphone |
-| General | Open at login, sounds, notch or pill, when to free memory, reset everything |
+| General | Open at login, sounds, notch or pill, recent dictations on/off, when to free memory, reset everything |
 | Keys | The key combination for each action (with a warning if two clash) |
 | Languages | One fixed language, or which languages auto-detect chooses between |
 | Writing | Remove "um/uh", automatic spaces, the default style, a style for each app |
@@ -76,7 +81,7 @@ Veu starts loading the model the moment you press the keys (while you're still t
 - Lecture transcripts and audio are saved only in the folder you choose. Ask before you record other people: many schools and countries require permission.
 - Speech is turned into text on your Mac by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). The optional AI runs in Ollama, also on your Mac.
 - The only network connection Veu ever makes is the one-time model download from Hugging Face.
-- Veu keeps a small log of timings (`~/Library/Logs/Veu.log`), never what you said.
+- Veu keeps a small log of timings (`~/Library/Logs/Veu.log`), never what you said. The Recent list (last 10 dictations) is stored in `~/Library/Application Support/Veu/history.json`; turn it off in Settings › General and it's deleted.
 
 ## Build from source
 

@@ -4,33 +4,51 @@ import Foundation
 /// Records a long talk (a lecture), transcribes it in 5-minute pieces *while* it records,
 /// and keeps a Markdown transcript (and optionally the audio) in the lectures folder.
 /// Everything stays on this Mac.
+///
+/// Built so a class is never lost:
+/// - the audio goes to disk as it's recorded, in a format that stays readable even if Veu is
+///   killed (.caf; turned into a small .m4a at the end),
+/// - the transcript file is rewritten after every piece,
+/// - closing the lid pauses the lecture (what was said so far is transcribed first),
+/// - the microphone is restarted if macOS stops it (waking up, AirPods connecting),
+/// - an unfinished lecture is finished from its audio the next time Veu opens.
 final class LectureSession {
     static let chunkSeconds: Double = 5 * 60
     /// A second of silence after each piece helps Whisper finish the last sentence.
     static let endPadding = [Float](repeating: 0, count: 16_000)
+    /// Marks a transcript that isn't finished yet (used to find lectures to recover).
+    static let unfinishedMarker = "> Recording… this file fills in every few minutes."
 
-    let started = Date()
+    let started: Date
     let baseName: String
     let transcriptURL: URL
-    let audioURL: URL?
+    /// Where the audio is written while recording (always, so nothing can be lost).
+    let workingAudioURL: URL
+    /// The final small audio file, if you keep the audio.
+    let finalAudioURL: URL?
 
     private let whisper: Whisper
     private let prefs = Prefs.shared
     private var engine: AVAudioEngine?
     private var converter: AVAudioConverter?
+    private var configObserver: NSObjectProtocol?
     private var audioFile: AVAudioFile?
     private var buffer: [Float] = []
     private let lock = NSLock()
     private var chunkStart: Double = 0        // seconds of kept audio before the current buffer
-    private var pending = 0                   // chunks still being transcribed
+    private var pending = 0                   // pieces still being transcribed
     private var segments: [Whisper.Segment] = []
+    private var notes: [(at: Double, text: String)] = []
     private var languages: [String: Int] = [:]
     private var stopped = false
     private var activity: NSObjectProtocol?
     private var onFinished: ((URL) -> Void)?
+    private var asleepSince: Date?
 
     private(set) var level: Float = 0
     var paused = false
+    /// True after the Mac slept: paused until you choose Resume or Stop.
+    private(set) var pausedBySleep = false
 
     /// Seconds of audio kept so far (pauses don't count).
     var recordedSeconds: Double {
@@ -40,6 +58,7 @@ final class LectureSession {
 
     init(whisper: Whisper) throws {
         self.whisper = whisper
+        started = Date()
         let folder = Prefs.shared.lectureFolderURL
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let f = DateFormatter()
@@ -52,12 +71,28 @@ final class LectureSession {
         }
         baseName = name
         transcriptURL = folder.appendingPathComponent(name + ".md")
-        audioURL = Prefs.shared.keepLectureAudio ? folder.appendingPathComponent(name + ".m4a") : nil
+        workingAudioURL = folder.appendingPathComponent(name + " (recording).caf")
+        finalAudioURL = Prefs.shared.keepLectureAudio ? folder.appendingPathComponent(name + ".m4a") : nil
     }
 
     // MARK: Recording
 
     func start() throws {
+        // Plain 16-bit audio in CAF (about 115 MB per hour while recording): unlike compressed
+        // audio, it stays readable even if Veu is killed mid-class. Compressed to .m4a at the end.
+        audioFile = try AVAudioFile(forWriting: workingAudioURL, settings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+        ], commonFormat: .pcmFormatFloat32, interleaved: false)
+        try startEngine()
+        // Don't let the Mac fall asleep by itself during a lecture (closing the lid still works).
+        activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated],
+                                                         reason: "Recording a lecture")
+        writeTranscript(final: false)
+        Log.write("lecture started")
+    }
+
+    private func startEngine() throws {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -65,22 +100,39 @@ final class LectureSession {
             throw NSError(domain: "Veu", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone input"])
         }
         converter = AVAudioConverter(from: format, to: AudioRecorder.targetFormat)
-        if let audioURL {
-            // Small AAC file: about 25 MB per hour.
-            audioFile = try AVAudioFile(forWriting: audioURL, settings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1,
-                AVEncoderBitRateKey: 32_000,
-            ], commonFormat: .pcmFormatFloat32, interleaved: false)
-        }
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buf, _ in self?.append(buf) }
         engine.prepare()
         try engine.start()
         self.engine = engine
-        // Don't let the Mac fall asleep in the middle of a lecture.
-        activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated],
-                                                         reason: "Recording a lecture")
-        writeTranscript(final: false)
-        Log.write("lecture started")
+        // macOS stops the engine when the microphone changes (AirPods connect, headphones unplugged):
+        // start it again with the new microphone.
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            self?.restartEngine(reason: "microphone changed")
+        }
+    }
+
+    private func stopEngine() {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+    }
+
+    func restartEngine(reason: String) {
+        guard !stopped else { return }
+        stopEngine()
+        do {
+            try startEngine()
+            Log.write("lecture microphone restarted (\(reason))")
+        } catch {
+            // Try again shortly (the microphone may not be ready yet right after waking).
+            Log.write("lecture microphone restart failed (\(reason)): \(error.localizedDescription)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                if self?.engine == nil { self?.restartEngine(reason: "retry") }
+            }
+        }
     }
 
     private func append(_ buf: AVAudioPCMBuffer) {
@@ -99,69 +151,133 @@ final class LectureSession {
         buffer.append(contentsOf: samples)
         let full = Double(buffer.count) / 16_000 >= Self.chunkSeconds
         lock.unlock()
-        if full { DispatchQueue.main.async { self.cutChunk(final: false) } }
+        if full { DispatchQueue.main.async { self.cutChunk(force: false) } }
     }
+
+    // MARK: Sleep (closing the lid)
+
+    /// The Mac is about to sleep: pause, and start transcribing everything recorded so far.
+    func willSleep() {
+        guard !stopped, asleepSince == nil else { return }
+        asleepSince = Date()
+        paused = true
+        pausedBySleep = true
+        cutChunk(force: true)
+        writeTranscript(final: false)
+        Log.write("lecture paused: Mac going to sleep")
+    }
+
+    /// The Mac woke up: note the gap, get the microphone back, stay paused until you choose.
+    func didWake() {
+        guard !stopped, let since = asleepSince else { return }
+        asleepSince = nil
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        notes.append((recordedSeconds, "Paused: the Mac was asleep from \(f.string(from: since)) to \(f.string(from: Date()))."))
+        writeTranscript(final: false)
+        restartEngine(reason: "woke up")
+    }
+
+    func resume() {
+        paused = false
+        pausedBySleep = false
+    }
+
+    // MARK: Stopping
 
     /// Stops recording; the transcript is finished once the last piece is transcribed.
     func stop(finished: @escaping (URL) -> Void) {
         guard !stopped else { return }
         stopped = true
         onFinished = finished
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
-        audioFile = nil  // closes the file
-        if let activity { ProcessInfo.processInfo.endActivity(activity) }
-        cutChunk(final: true)
+        stopEngine()
+        audioFile = nil  // closes the working audio file
+        finishAudio()
+        cutChunk(force: true)
+        if pending == 0 { finish() }
     }
 
-    /// Throws the recording away (Esc).
+    private func finish() {
+        writeTranscript(final: true)
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+        Log.write("lecture saved: \(Self.clock(recordedSeconds)), \(segments.count) segments")
+        onFinished?(transcriptURL)
+        onFinished = nil
+    }
+
+    /// Turns the working .caf into the small .m4a you keep, or removes it if you don't keep audio.
+    private func finishAudio() {
+        Self.finishAudio(working: workingAudioURL, final: finalAudioURL)
+    }
+
+    static func finishAudio(working: URL, final: URL?) {
+        guard let final else {
+            try? FileManager.default.removeItem(at: working)
+            return
+        }
+        let asset = AVURLAsset(url: working)
+        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else { return }
+        try? FileManager.default.removeItem(at: final)
+        export.outputURL = final
+        export.outputFileType = .m4a
+        export.exportAsynchronously {
+            if export.status == .completed {
+                try? FileManager.default.removeItem(at: working)
+            } else {
+                // Keep the .caf: it plays in QuickTime too, nothing is lost.
+                Log.write("lecture audio: kept .caf (\(export.error?.localizedDescription ?? "export failed"))")
+            }
+        }
+    }
+
+    /// Throws the recording away (only from the menu, after confirming).
     func discard() {
         stopped = true
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
+        stopEngine()
         audioFile = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         try? FileManager.default.removeItem(at: transcriptURL)
-        if let audioURL { try? FileManager.default.removeItem(at: audioURL) }
+        try? FileManager.default.removeItem(at: workingAudioURL)
     }
 
     // MARK: Transcribing in pieces
 
-    /// Cuts the buffer at a quiet moment near its end and sends that piece to Whisper.
-    private func cutChunk(final: Bool) {
+    /// Sends recorded audio to Whisper: normally every 5 minutes (cut at a quiet moment);
+    /// with `force`, everything recorded so far (stopping, or the lid closing).
+    private func cutChunk(force: Bool) {
         lock.lock()
-        if !final, Double(buffer.count) / 16_000 < Self.chunkSeconds {  // already cut
+        if !force, Double(buffer.count) / 16_000 < Self.chunkSeconds {  // already cut
             lock.unlock()
             return
         }
         var cut = buffer.count
-        if !final { cut = Self.quietestPoint(in: buffer, searchLast: 15 * 16_000) }
+        if !force { cut = Self.quietestPoint(in: buffer, searchLast: 15 * 16_000) }
         let piece = Array(buffer[0..<cut])
         buffer.removeFirst(cut)
         let offset = chunkStart
         chunkStart += Double(cut) / 16_000
         lock.unlock()
 
-        guard AudioRecorder.rms(piece) > 0.001 || final else { return }
+        guard piece.count > 8_000, AudioRecorder.rms(piece) > 0.001 else { return }
         pending += 1
-        let prompt = prefs.whisperPrompt
-        whisper.transcribeSegments(samples: piece + Self.endPadding, language: prefs.language, candidates: prefs.autoLanguages,
-                                   prompt: prompt) { found, language in  // strong: the session must outlive Stop until its last piece is written
+        whisper.transcribeSegments(samples: piece + Self.endPadding, language: prefs.language,
+                                   candidates: prefs.autoLanguages, prompt: prefs.whisperPrompt) { found, language in
+            // Strong reference on purpose: the session must outlive Stop until its last piece is written.
             self.pending -= 1
-            let kept = found.compactMap { s -> Whisper.Segment? in
-                let text = self.prefs.applyFixes(TextCleaner.clean(s.text, removeFillers: self.prefs.removeFillers,
-                                                                   capitalize: false))
-                guard !text.isEmpty, !Self.isSilenceWord(text) else { return nil }
-                return Whisper.Segment(start: s.start + offset, end: s.end + offset, text: text)
-            }
+            let kept = Self.tidy(found, shift: offset, prefs: self.prefs)
             self.segments.append(contentsOf: kept)
             self.segments.sort { $0.start < $1.start }
             if !kept.isEmpty { self.languages[language, default: 0] += kept.count }
-            let done = self.stopped && self.pending == 0
-            self.writeTranscript(final: done)
-            if done { self.onFinished?(self.transcriptURL) }
+            if self.stopped && self.pending == 0 { self.finish() } else { self.writeTranscript(final: false) }
+        }
+    }
+
+    static func tidy(_ found: [Whisper.Segment], shift: Double, prefs: Prefs) -> [Whisper.Segment] {
+        found.compactMap { s in
+            let text = prefs.applyFixes(TextCleaner.clean(s.text, removeFillers: prefs.removeFillers, capitalize: false))
+            guard !text.isEmpty, !isSilenceWord(text) else { return nil }
+            return Whisper.Segment(start: s.start + shift, end: s.end + shift, text: text)
         }
     }
 
@@ -190,21 +306,29 @@ final class LectureSession {
     // MARK: The transcript file
 
     private func writeTranscript(final: Bool) {
+        let language = languages.max { $0.value < $1.value }?.key ?? "?"
+        let md = Self.render(started: started, duration: recordedSeconds, language: language,
+                             audioName: finalAudioURL?.lastPathComponent, segments: segments, notes: notes, final: final)
+        try? md.write(to: transcriptURL, atomically: true, encoding: .utf8)
+    }
+
+    static func render(started: Date, duration: Double, language: String, audioName: String?,
+                       segments: [Whisper.Segment], notes: [(at: Double, text: String)], final: Bool,
+                       recovered: Bool = false) -> String {
         let dateF = DateFormatter()
         dateF.dateFormat = "yyyy-MM-dd"
         let timeF = DateFormatter()
         timeF.dateFormat = "HH:mm"
         let longF = DateFormatter()
         longF.dateStyle = .long
-        let language = languages.max { $0.value < $1.value }?.key ?? "?"
         var md = """
             ---
             date: \(dateF.string(from: started))
             time: "\(timeF.string(from: started))"
-            duration: "\(Self.clock(recordedSeconds))"
+            duration: "\(clock(duration))"
             language: \(language)
             """
-        if let audioURL { md += "\naudio: \"\(audioURL.lastPathComponent)\"" }
+        if let audioName { md += "\naudio: \"\(audioName)\"" }
         md += """
 
             transcribed: on this Mac with Veu (Whisper large-v3-turbo)
@@ -213,20 +337,41 @@ final class LectureSession {
             # Lecture, \(longF.string(from: started)), \(timeF.string(from: started))
 
             """
-        if !final { md += "\n> Recording… this file fills in every few minutes.\n" }
-        // Paragraphs of about a minute, each starting with its time.
+        if !final { md += "\n\(unfinishedMarker)\n" }
+        if recovered { md += "\n> Finished from the saved audio after Veu was closed during the lecture.\n" }
+        // Paragraphs of about a minute, each starting with its time; notes (like sleep) in between.
+        var pendingNotes = notes.sorted { $0.at < $1.at }
         var paragraph = ""
         var paragraphStart = 0.0
+        func flush() {
+            if !paragraph.isEmpty { md += "\n**[\(clock(paragraphStart))]** \(paragraph)\n" }
+            paragraph = ""
+        }
         for s in segments {
+            while let note = pendingNotes.first, note.at <= s.start {
+                flush()
+                md += "\n*\(note.text)*\n"
+                pendingNotes.removeFirst()
+            }
             if paragraph.isEmpty { paragraphStart = s.start }
             paragraph += (paragraph.isEmpty ? "" : " ") + s.text
-            if s.end - paragraphStart >= 60, ".?!".contains(paragraph.last ?? " ") {
-                md += "\n**[\(Self.clock(paragraphStart))]** \(paragraph)\n"
-                paragraph = ""
-            }
+            if s.end - paragraphStart >= 60, ".?!".contains(paragraph.last ?? " ") { flush() }
         }
-        if !paragraph.isEmpty { md += "\n**[\(Self.clock(paragraphStart))]** \(paragraph)\n" }
-        try? md.write(to: transcriptURL, atomically: true, encoding: .utf8)
+        flush()
+        for note in pendingNotes { md += "\n*\(note.text)*\n" }
+        return md
+    }
+
+    /// The transcript without its header, for copying.
+    static func plainText(of transcript: URL) -> String {
+        guard var text = try? String(contentsOf: transcript, encoding: .utf8) else { return "" }
+        if text.hasPrefix("---"), let end = text.range(of: "\n---\n", range: text.index(text.startIndex, offsetBy: 3)..<text.endIndex) {
+            text = String(text[end.upperBound...])
+        }
+        return text.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.hasPrefix(">") }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func clock(_ seconds: Double) -> String {
@@ -235,14 +380,56 @@ final class LectureSession {
                          : String(format: "%02d:%02d", s / 60, s % 60)
     }
 
-    // MARK: For the test mode
+    // MARK: Recovery (Veu was closed or crashed during a lecture)
 
-    /// Transcribes an existing recording the same way (used by `Veu --lecture file`).
-    static func transcribeFile(_ url: URL, whisper: Whisper, done: @escaping ([Whisper.Segment]) -> Void) {
-        guard let samples = try? AudioRecorder.readFile(url) else { return done([]) }
-        var all: [Whisper.Segment] = []
-        var offset = 0
+    /// Lectures whose transcript never got finished, with the audio to finish them from.
+    static func unfinished(in folder: URL) -> [(transcript: URL, audio: URL)] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "md" }.compactMap { md in
+            guard let text = try? String(contentsOf: md, encoding: .utf8), text.contains(unfinishedMarker) else { return nil }
+            let base = md.deletingPathExtension().lastPathComponent
+            let candidates = [base + " (recording).caf", base + ".m4a"].map { folder.appendingPathComponent($0) }
+            guard let audio = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return nil }
+            return (md, audio)
+        }
+    }
+
+    /// Re-transcribes the whole saved audio and writes a finished transcript.
+    static func recover(transcript: URL, audio: URL, whisper: Whisper, done: @escaping (URL) -> Void) {
+        Log.write("lecture recovery started: \(transcript.lastPathComponent)")
+        transcribeFile(audio, whisper: whisper) { segments, language, duration in
+            // Never replace a transcript with less than it has: if the audio can't be read,
+            // leave everything as it is (and try again next time).
+            guard duration > 1 else {
+                Log.write("lecture recovery: couldn't read \(audio.lastPathComponent); left untouched")
+                return done(transcript)
+            }
+            let base = transcript.deletingPathExtension().lastPathComponent
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd HH-mm"
+            let started = f.date(from: String(base.dropFirst("Lecture ".count).prefix(16)))
+                ?? ((try? transcript.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
+            let keep = Prefs.shared.keepLectureAudio
+            let finalAudio = audio.pathExtension == "caf"
+                ? (keep ? transcript.deletingLastPathComponent().appendingPathComponent(base + ".m4a") : nil)
+                : audio
+            let md = render(started: started, duration: duration, language: language,
+                            audioName: finalAudio?.lastPathComponent, segments: segments, notes: [], final: true,
+                            recovered: true)
+            try? md.write(to: transcript, atomically: true, encoding: .utf8)
+            if audio.pathExtension == "caf" { finishAudio(working: audio, final: finalAudio) }
+            Log.write("lecture recovered: \(clock(duration)), \(segments.count) segments")
+            done(transcript)
+        }
+    }
+
+    /// Transcribes an existing recording in 5-minute pieces (recovery, and `Veu --lecture file`).
+    static func transcribeFile(_ url: URL, whisper: Whisper,
+                               done: @escaping (_ segments: [Whisper.Segment], _ language: String, _ duration: Double) -> Void) {
+        guard let samples = try? AudioRecorder.readFile(url), !samples.isEmpty else { return done([], "?", 0) }
+        let duration = Double(samples.count) / 16_000
         var chunks: [(Int, [Float])] = []
+        var offset = 0
         while offset < samples.count {
             var end = min(samples.count, offset + Int(chunkSeconds * 16_000))
             if end < samples.count {
@@ -251,18 +438,19 @@ final class LectureSession {
             chunks.append((offset, Array(samples[offset..<end])))
             offset = end
         }
+        var all: [Whisper.Segment] = []
+        var languages: [String: Int] = [:]
         var remaining = chunks.count
         for (start, piece) in chunks {
-            whisper.transcribeSegments(samples: piece + Self.endPadding, language: Prefs.shared.language,
-                                       candidates: Prefs.shared.autoLanguages, prompt: Prefs.shared.whisperPrompt) { segs, _ in
-                let shift = Double(start) / 16_000
-                all += segs.compactMap {
-                    let text = TextCleaner.clean($0.text, capitalize: false)
-                    guard !text.isEmpty, !isSilenceWord(text) else { return nil }
-                    return Whisper.Segment(start: $0.start + shift, end: $0.end + shift, text: text)
-                }
+            whisper.transcribeSegments(samples: piece + endPadding, language: Prefs.shared.language,
+                                       candidates: Prefs.shared.autoLanguages, prompt: Prefs.shared.whisperPrompt) { segs, lang in
+                let kept = tidy(segs, shift: Double(start) / 16_000, prefs: Prefs.shared)
+                all += kept
+                if !kept.isEmpty { languages[lang, default: 0] += kept.count }
                 remaining -= 1
-                if remaining == 0 { done(all.sorted { $0.start < $1.start }) }
+                if remaining == 0 {
+                    done(all.sorted { $0.start < $1.start }, languages.max { $0.value < $1.value }?.key ?? "?", duration)
+                }
             }
         }
     }

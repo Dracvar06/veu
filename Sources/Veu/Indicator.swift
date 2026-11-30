@@ -25,25 +25,23 @@ final class Indicator {
         get { model.onCopy }
         set { model.onCopy = newValue }
     }
-    var onOpen: () -> Void {
-        get { model.onOpen }
-        set { model.onOpen = newValue }
+    var onDismiss: () -> Void {
+        get { model.onDismiss }
+        set { model.onDismiss = newValue }
     }
+    /// "Lecture saved" with a Copy button. Stays until you copy or close it (✕ or Esc).
+    func saved(_ name: String) { show(.saved(name)) }
 
-    /// "Transcript saved" with an Open button, for a few seconds.
-    func saved(_ name: String, seconds: Double = 8) {
-        show(.saved(name))
-        let work = DispatchWorkItem { [weak self] in self?.hide() }
-        hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
-    }
+    /// Text that had nowhere to go, with a Copy button. Stays until you copy or close it.
+    func offer(_ text: String) { show(.result(text)) }
 
-    /// Shows text that had nowhere to go, with a Copy button, for a few seconds.
-    func offer(_ text: String, seconds: Double = 8) {
-        show(.result(text))
-        let work = DispatchWorkItem { [weak self] in self?.hide() }
-        hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    /// True while a Copy card is waiting for you.
+    var isShowingCard: Bool {
+        guard panel?.isVisible == true else { return false }
+        switch model.state {
+        case .result, .saved: return true
+        default: return false
+        }
     }
 
     func show(_ state: State) {
@@ -70,7 +68,7 @@ final class Indicator {
         case .handsFree, .result, .lecture, .saved: panel.ignoresMouseEvents = false
         default: panel.ignoresMouseEvents = true
         }
-        if state != .lecture { model.hover = false }
+        if state != .lecture { model.hover = false; model.lectureNote = nil }
 
         timer?.invalidate()
         timer = nil
@@ -80,6 +78,11 @@ final class Indicator {
                 self.model.push(self.model.paused ? 0 : self.levelSource())
             }
         }
+    }
+
+    /// Opens the lecture controls with a message until you press Resume or Stop.
+    func lectureNote(_ text: String?) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { model.lectureNote = text }
     }
 
     func setPaused(_ paused: Bool) {
@@ -168,9 +171,11 @@ final class IndicatorModel: ObservableObject {
     var onPauseToggle: () -> Void = {}
     var onStop: () -> Void = {}
     var onCopy: () -> Void = {}
-    var onOpen: () -> Void = {}
+    var onDismiss: () -> Void = {}
     /// Lectures keep the notch small; hovering shows Pause and Stop.
     @Published var hover = false
+    /// Keeps the lecture controls open with a message (e.g. after the Mac slept).
+    @Published var lectureNote: String?
 
     static let side: CGFloat = 78       // width of each "ear" next to the notch
     static let controlsHeight: CGFloat = 44
@@ -221,7 +226,7 @@ struct IndicatorView: View {
     private var showsSecondRow: Bool {
         switch model.state {
         case .handsFree, .message, .result, .saved: return true
-        case .lecture: return model.hover
+        case .lecture: return model.hover || model.lectureNote != nil
         default: return false
         }
     }
@@ -281,7 +286,7 @@ struct IndicatorView: View {
         switch model.state {
         case .handsFree, .lecture:
             HStack(spacing: 10) {
-                Text(model.state == .lecture ? (model.paused ? "Lecture paused" : "Recording lecture")
+                Text(model.state == .lecture ? (model.lectureNote ?? (model.paused ? "Lecture paused" : "Recording lecture"))
                      : (model.paused ? "Paused" : "Listening"))
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.6))
@@ -305,8 +310,9 @@ struct IndicatorView: View {
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 CopyButton { model.onCopy() }
+                CloseButton { model.onDismiss() }
             }
-            .padding(.leading, 22).padding(.trailing, 16)
+            .padding(.leading, 22).padding(.trailing, 12)
         case .saved(let name):
             HStack(spacing: 10) {
                 Text(name)
@@ -314,9 +320,10 @@ struct IndicatorView: View {
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1).truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                CopyButton(title: "Open", symbol: "doc.text") { model.onOpen() }
+                CopyButton(title: "Copy text") { model.onCopy() }
+                CloseButton { model.onDismiss() }
             }
-            .padding(.leading, 22).padding(.trailing, 16)
+            .padding(.leading, 22).padding(.trailing, 12)
         default:
             EmptyView()
         }
@@ -345,8 +352,12 @@ struct IndicatorView: View {
                     .lineLimit(1).minimumScaleFactor(0.75)
                 if model.state == .listening || model.state == .handsFree || model.state == .lecture { timerText }
             }
-            if case .result = model.state { CopyButton { model.onCopy() } }
-            if case .saved = model.state { CopyButton(title: "Open", symbol: "doc.text") { model.onOpen() } }
+            if case .result = model.state {
+                HStack { CopyButton { model.onCopy() }; CloseButton { model.onDismiss() } }
+            }
+            if case .saved = model.state {
+                HStack { CopyButton(title: "Copy text") { model.onCopy() }; CloseButton { model.onDismiss() } }
+            }
             if model.state == .handsFree || model.state == .lecture {
                 HStack(spacing: 8) {
                     ControlButton(symbol: model.paused ? "play.fill" : "pause.fill", help: "Pause",
@@ -441,6 +452,25 @@ struct CopyButton: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
+        .onHover { hover = $0 }
+    }
+}
+
+/// Small ✕ that closes a Copy card.
+struct CloseButton: View {
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white.opacity(hover ? 0.95 : 0.6))
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(.white.opacity(hover ? 0.16 : 0.08)))
+        }
+        .buttonStyle(.plain)
+        .help("Close (Esc)")
         .onHover { hover = $0 }
     }
 }

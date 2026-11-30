@@ -238,6 +238,14 @@ struct GeneralPane: View {
             Toggle("Play a sound when recording starts and stops", isOn: $prefs.sounds)
         }
         Card {
+            HStack {
+                Toggle("Keep my last \(Prefs.historyLimit) dictations in the Recent menu", isOn: $prefs.keepHistory)
+                Spacer()
+                Button("Clear") { prefs.clearHistory() }.disabled(prefs.history.isEmpty)
+            }
+            Hint(text: "Kept only on this Mac. Click one in the menu-bar icon › Recent to copy it.")
+        }
+        Card {
             Text("Where Veu shows up").font(.headline)
             Picker("", selection: $prefs.placement) {
                 ForEach(IndicatorPlacement.allCases) { Text($0.title).tag($0) }
@@ -512,10 +520,15 @@ struct LecturesPane: View {
             Card {
                 Text("Recent").font(.headline)
                 ForEach(recent, id: \.self) { url in
-                    Button { open(url) } label: {
+                    HStack {
                         Label(url.deletingPathExtension().lastPathComponent, systemImage: "doc.text")
+                        Spacer()
+                        Button("Copy text") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(LectureSession.plainText(of: url), forType: .string)
+                        }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     }
-                    .buttonStyle(.link)
                 }
             }
         }

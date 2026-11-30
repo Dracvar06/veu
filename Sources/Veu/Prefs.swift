@@ -44,6 +44,13 @@ enum IndicatorPlacement: String, CaseIterable, Identifiable {
     var title: String { self == .automatic ? "In the notch (pill on other screens)" : "Always a pill under the menu bar" }
 }
 
+/// One past dictation, for the Recent menu.
+struct HistoryItem: Codable, Identifiable {
+    var id = UUID()
+    let date: Date
+    let text: String
+}
+
 /// Every setting, saved automatically. The Settings window edits these directly.
 final class Prefs: ObservableObject {
     static let shared = Prefs()
@@ -73,6 +80,29 @@ final class Prefs: ObservableObject {
     // Memory
     /// Minutes of no dictation before the speech model is freed. 0 = keep it loaded.
     @Published var idleMinutes: Int { didSet { d.set(idleMinutes, forKey: "idleMinutes") } }
+
+    // History (the last 10 dictations, kept only on this Mac)
+    @Published var keepHistory: Bool {
+        didSet {
+            d.set(keepHistory, forKey: "keepHistory")
+            if !keepHistory { clearHistory() }
+        }
+    }
+    @Published private(set) var history: [HistoryItem] = []
+    static let historyLimit = 10
+    private static var historyURL: URL { Settings.supportDir.appendingPathComponent("history.json") }
+
+    func addHistory(_ text: String) {
+        guard keepHistory, !text.isEmpty else { return }
+        history.insert(HistoryItem(date: Date(), text: text), at: 0)
+        if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
+        if let data = try? JSONEncoder().encode(history) { try? data.write(to: Self.historyURL, options: .atomic) }
+    }
+
+    func clearHistory() {
+        history = []
+        try? FileManager.default.removeItem(at: Self.historyURL)
+    }
 
     // Lectures
     @Published var lectureFolder: String { didSet { d.set(lectureFolder, forKey: "lectureFolder") } }
@@ -119,6 +149,9 @@ final class Prefs: ObservableObject {
         lectureFolder = d.string(forKey: "lectureFolder") ?? Self.defaultLectureFolder
         keepLectureAudio = d.object(forKey: "keepLectureAudio") as? Bool ?? true
         words = Self.loadWords()
+        keepHistory = d.object(forKey: "keepHistory") as? Bool ?? true
+        if let data = try? Data(contentsOf: Self.historyURL),
+           let saved = try? JSONDecoder().decode([HistoryItem].self, from: data) { history = saved }
     }
 
     /// Your Mac's languages (that Whisper knows), plus English.
