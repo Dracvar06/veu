@@ -22,6 +22,11 @@ final class AudioRecorder {
     private var generation = 0
     private var samples: [Float] = []
     private let lock = NSLock()
+    /// When the microphone last gave real sound (not exact silence). Read under `lock`.
+    private var lastSound = Date()
+    private var watchdog: Timer?
+    /// Between start() and stop(), even while the microphone is being restarted.
+    private var active = false
 
     /// Latest loudness, 0...1, for the little level meter.
     private(set) var level: Float = 0
@@ -30,12 +35,68 @@ final class AudioRecorder {
     /// While paused the microphone stays open but nothing is kept.
     var paused = false
 
+    var hasPreparedEcho: Bool { spareEcho != nil }
+
+    /// True while recording through echo cancellation.
+    var isUsingEcho: Bool { echoEngine != nil }
+
     func start() throws {
         stopEngines()
         lock.lock(); samples.removeAll(keepingCapacity: true); lock.unlock()
         level = 0
         paused = false
-        engine = try makeEngine(echo: false, gen: generation)
+        lock.lock(); lastSound = Date(); lock.unlock()
+        active = true
+        startWatchdog()
+        // While echo cancellation is set up, macOS gives every other microphone in Veu pure
+        // silence. So when it's ready, record through it (it starts in ~20 ms).
+        if let spare = takeSpare() {
+            do {
+                echoEngine = try makeEngine(echo: true, gen: generation, reuse: spare)
+                useEcho = true
+                return
+            } catch {
+                Log.write("prepared echo cancellation failed: \(error.localizedDescription)")
+            }
+        }
+        do {
+            engine = try makeEngine(echo: false, gen: generation)
+        } catch let error as NSError where error.domain != "Veu" {
+            // macOS didn't hand the microphone over yet (e.g. right after echo cancellation was
+            // freed): the watchdog tries again in a moment.
+            Log.write("microphone didn't start yet: \(error.code)")
+        }
+    }
+
+    /// Safety net: if the microphone gives no sound at all (macOS hasn't handed it over yet, or
+    /// gives pure silence), start it again, as many times as needed, without losing what's recorded.
+    private func startWatchdog() {
+        watchdog?.invalidate()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self, self.active, !self.paused else { return }
+            self.lock.lock(); let quiet = Date().timeIntervalSince(self.lastSound); self.lock.unlock()
+            guard quiet > 1.2 else { return }
+            self.lock.lock(); self.lastSound = Date(); self.lock.unlock()  // give the restart time
+            self.restartMic()
+        }
+    }
+
+    private func restartMic() {
+        let wasEcho = echoEngine != nil
+        generation += 1
+        for e in [engine, echoEngine].compactMap({ $0 }) {
+            e.inputNode.removeTap(onBus: 0)
+            e.stop()
+        }
+        engine = nil
+        echoEngine = nil
+        useEcho = false
+        do {
+            engine = try makeEngine(echo: false, gen: generation)
+            Log.write("microphone gave no sound; restarted it (was echo: \(wasEcho))")
+        } catch {
+            Log.write("microphone restart failed: \(error.localizedDescription)")
+        }
     }
 
     /// "Keep playing": starts Apple's echo cancellation (the one FaceTime uses) in the
@@ -157,6 +218,9 @@ final class AudioRecorder {
     }
 
     private func stopEngines() {
+        active = false
+        watchdog?.invalidate()
+        watchdog = nil
         generation += 1
         for e in [engine, echoEngine].compactMap({ $0 }) {
             e.inputNode.removeTap(onBus: 0)
@@ -186,7 +250,11 @@ final class AudioRecorder {
         for s in converted { sum += s * s }
         let rms = converted.isEmpty ? 0 : (sum / Float(converted.count)).squareRoot()
         level = min(1, rms * 12)
-        lock.lock(); samples.append(contentsOf: converted); lock.unlock()
+        let real = converted.contains { $0 != 0 }
+        lock.lock()
+        samples.append(contentsOf: converted)
+        if real { lastSound = Date() }
+        lock.unlock()
     }
 
     static func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter?,

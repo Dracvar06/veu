@@ -92,7 +92,20 @@ final class LectureSession {
         Log.write("lecture started")
     }
 
+    /// When the microphone last gave real sound (exact silence doesn't count). Under `lock`.
+    private var lastSound = Date()
+    private var watchdog: Timer?
+
     private func startEngine() throws {
+        lock.lock(); lastSound = Date(); lock.unlock()
+        if watchdog == nil {
+            // Safety net: no sound at all for 3 s (macOS didn't hand the microphone over) -> restart it.
+            watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                guard let self, !self.stopped, !self.paused else { return }
+                self.lock.lock(); let quiet = Date().timeIntervalSince(self.lastSound); self.lock.unlock()
+                if quiet > 3 { self.restartEngine(reason: "no sound from the microphone") }
+            }
+        }
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -138,6 +151,7 @@ final class LectureSession {
     private func append(_ buf: AVAudioPCMBuffer) {
         if paused { level = 0; return }
         guard let samples = AudioRecorder.convert(buf, with: converter), !samples.isEmpty else { return }
+        if samples.contains(where: { $0 != 0 }) { lock.lock(); lastSound = Date(); lock.unlock() }
         var sum: Float = 0
         for s in samples { sum += s * s }
         level = min(1, (sum / Float(samples.count)).squareRoot() * 12)
@@ -179,6 +193,7 @@ final class LectureSession {
     }
 
     func resume() {
+        lock.lock(); lastSound = Date(); lock.unlock()
         paused = false
         pausedBySleep = false
     }
@@ -189,6 +204,7 @@ final class LectureSession {
     func stop(finished: @escaping (URL) -> Void) {
         guard !stopped else { return }
         stopped = true
+        watchdog?.invalidate()
         onFinished = finished
         stopEngine()
         audioFile = nil  // closes the working audio file
@@ -234,6 +250,7 @@ final class LectureSession {
     /// Throws the recording away (only from the menu, after confirming).
     func discard() {
         stopped = true
+        watchdog?.invalidate()
         stopEngine()
         audioFile = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }

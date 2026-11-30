@@ -87,6 +87,72 @@ if let out = arg(after: "--echo-test") {
     }
 }
 
+// `open -n -W Veu.app --args --free-test OUT`: after freeing a prepared echo cancellation, when does
+// the normal microphone work again? Tries every 0.5 s.
+if let out = arg(after: "--free-test") {
+    let recorder = AudioRecorder()
+    var report = ""
+    func line(_ s: String) { report += s + "\n"; try? report.write(toFile: out, atomically: true, encoding: .utf8) }
+    runTest { done in
+        recorder.prepareEchoCancellation()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            line("prepared: \(recorder.hasPreparedEcho)")
+            recorder.dropEchoCancellation()
+            let freed = Date()
+            var tries = 0
+            func attempt() {
+                tries += 1
+                guard tries <= 16 else { return done() }
+                var failed = ""
+                do { try recorder.start() } catch { failed = " start failed" }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    let samples = recorder.stop()
+                    line(String(format: "%.1f s after freeing: %d samples, non-silent %d%%%@", Date().timeIntervalSince(freed),
+                                samples.count, samples.isEmpty ? 0 : samples.filter { $0 != 0 }.count * 100 / samples.count, failed))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { attempt() }
+                }
+            }
+            attempt()
+        }
+    }
+}
+
+// `open -n -W Veu.app --args --first-test OUT [--spare]` while something plays: are the first
+// recordings after launch silent? (--spare: with echo cancellation prepared, like Keep playing)
+if let out = arg(after: "--first-test") {
+    let recorder = AudioRecorder()
+    var report = ""
+    func line(_ s: String) { report += s + "\n"; try? report.write(toFile: out, atomically: true, encoding: .utf8) }
+    runTest { done in
+        if args.contains("--spare") { recorder.prepareEchoCancellation() }
+        if args.contains("--drop") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { 
+                line("prepared before freeing: \(recorder.hasPreparedEcho)")
+                recorder.dropEchoCancellation()
+                line("prepared after freeing: \(recorder.hasPreparedEcho)")
+            }
+        }
+        var round = 0
+        func next() {
+            round += 1
+            guard round <= 3 else { return done() }
+            let t = Date()
+            do { try recorder.start() } catch { line("start error \(error)") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                let usingEcho = recorder.isUsingEcho
+                let samples = recorder.stop()
+                let nonzero = samples.filter { $0 != 0 }.count
+                line(String(format: "recording %d: %.1f s, loudness %.4f, non-silent samples %d%% (%@)", round,
+                            Double(samples.count) / 16000, AudioRecorder.rms(samples), samples.isEmpty ? 0 : nonzero * 100 / samples.count,
+                            usingEcho ? "echo cancellation" : "normal mic"))
+                _ = t
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { next() }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { next() }
+    }
+}
+
 if args.contains("--speakers") {
     SpeakerMute.selfTest()
     exit(0)
@@ -560,8 +626,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 SpeakerMute.muteIfSpeakers()
             }
         }
-        if keepPlaying {
-            // The sound keeps playing; echo cancellation takes over in about a third of a second.
+        if recorder.isUsingEcho {
+            echoOn = true  // it was ready: already recording through it
+        } else if keepPlaying {
+            // Not ready yet: start it now and switch over when it's running.
             recorder.startEchoCancellation { [weak self] ok in
                 guard let self, case .recording = self.session else { return }
                 self.echoOn = ok
@@ -617,6 +685,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         idleUnload?.cancel()
         loadModelIfNeeded()
+        // A prepared echo cancellation would make the lecture's microphone record silence; once
+        // freed, macOS needs ~2 s to give the normal microphone back.
+        if recorder.hasPreparedEcho {
+            recorder.dropEchoCancellation()
+            session = .recording(.lecture)  // nothing else starts meanwhile
+            indicator.flash(L("Starting the lecture…"), seconds: 2)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.session = .idle
+                self?.startLecture()
+            }
+            return
+        }
         do {
             let new = try LectureSession(whisper: whisper)
             try new.start()
