@@ -285,6 +285,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             status = L("Needs the speech model")
         }
         startHotkeyWhenAllowed()
+        // The first time Veu runs from an Applications folder it opens at login by itself, so
+        // dictation works after a restart (macOS shows a notice; turn it off in Settings › General).
+        if !UserDefaults.standard.bool(forKey: "loginItemSetUp"), Bundle.main.bundlePath.contains("/Applications/") {
+            UserDefaults.standard.set(true, forKey: "loginItemSetUp")
+            if !prefs.openAtLogin { prefs.openAtLogin = true }
+            Log.write("open at login turned on (first run)")
+        }
         settings.refresh()
         if !(AXIsProcessTrusted() && ModelManager.shared.isReady
              && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized) {

@@ -56,7 +56,7 @@ Everything can be changed in **Settings** (menu-bar icon › Settings…, or <kb
 
 1. Download `Veu.zip` from [Releases](../../releases), unzip it, and move **Veu** to your Applications folder.
 2. The app isn't notarized by Apple (that costs $99 a year), so the first time, **right-click Veu › Open › Open**. If macOS still refuses: System Settings › Privacy & Security › "Open Anyway".
-3. Veu opens its Setup page: download the speech model (1.6 GB, once) and allow Accessibility and the microphone.
+3. Veu opens its Setup page: download the speech model (1.6 GB, once) and allow Accessibility and the microphone. Veu also sets itself to open when you log in (macOS shows a notice); you can turn that off in Settings › General.
 4. Click in any text box, hold <kbd>Fn</kbd> + <kbd>Control</kbd>, and talk.
 
 > If you already use VoiceInk, MacWhisper or Vowen with the large-v3-turbo model, Veu reuses that file instead of downloading it again.
