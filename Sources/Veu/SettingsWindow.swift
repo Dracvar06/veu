@@ -255,7 +255,7 @@ struct GeneralPane: View {
                 ForEach(SpeakerMode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.radioGroup)
-            Text("So they aren't written down. “Keep playing” uses Apple's echo cancellation (the one FaceTime uses) to take the sound out of what the microphone hears, and the sound never stops. While something is playing, Veu keeps it ready (about 70 MB, mic off) so it starts at once. Headphones are never touched: their sound doesn't reach the microphone. Lectures never change the sound.")
+            Text("So they aren't written down. “Keep playing” uses Apple's echo cancellation (the one FaceTime uses) to take the sound out of what the microphone hears, and the sound never stops. Veu keeps it ready (about 70 MB, mic off) so it starts at once, and sets it up only while nothing is playing so you never hear a gap. Headphones are never touched: their sound doesn't reach the microphone. Lectures never change the sound.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         Card {

@@ -75,7 +75,9 @@ final class AudioRecorder {
         guard spareEcho == nil, !preparingEcho else { return }
         preparingEcho = true
         DispatchQueue.global(qos: .utility).async {
+            let started = Date()
             let engine = try? Self.echoEngine()
+            Log.write("echo cancellation prepared ok=\(engine != nil) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
             DispatchQueue.main.async {
                 self.preparingEcho = false
                 guard let engine else { return }
@@ -100,11 +102,11 @@ final class AudioRecorder {
     private func keepSpare(_ engine: AVAudioEngine) {
         dropEchoCancellation()
         spareEcho = engine
-        // Mic or speakers changed (AirPods...): set it up again for the new ones.
+        // Mic or speakers changed (AirPods...): it's set up again for the new ones the next
+        // time nothing is playing.
         spareObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
                                                                object: engine, queue: .main) { [weak self] _ in
             self?.dropEchoCancellation()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.prepareEchoCancellation() }
         }
     }
 

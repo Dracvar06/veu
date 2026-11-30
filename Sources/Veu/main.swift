@@ -387,26 +387,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return recorder.stop()
     }
 
-    /// "Keep playing" sets up echo cancellation ahead of time (the mic stays off) while something
-    /// plays on the speakers, so it takes over at once; ~70 MB, freed 20 s after the sound stops.
+    /// "Keep playing" keeps echo cancellation set up (the mic stays off, ~70 MB) so it takes over
+    /// the moment you start. Setting it up or freeing it makes macOS restart every app's sound for
+    /// a split second, so that's only done while nothing is playing.
     private func prepareSpeakerHandling() {
         speakerCheck?.invalidate()
-        speakerCheck = nil
-        guard prefs.speakerMode == .keepPlaying else { return recorder.dropEchoCancellation() }
         checkSpeakers()
         speakerCheck = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.checkSpeakers() }
     }
 
     private var speakerCheck: Timer?
-    private var lastPlaying = Date.distantPast
 
     private func checkSpeakers() {
-        guard session == .idle else { return }
-        if SpeakerMute.outputIsSpeaker, SpeakerMute.somethingIsPlaying() {
-            lastPlaying = Date()
+        guard session == .idle, !SpeakerMute.somethingIsPlaying() else { return }
+        if prefs.speakerMode == .keepPlaying {
             recorder.prepareEchoCancellation()
-        } else if Date().timeIntervalSince(lastPlaying) > 20 {
+        } else {
             recorder.dropEchoCancellation()
+            speakerCheck?.invalidate()
+            speakerCheck = nil
         }
     }
 
