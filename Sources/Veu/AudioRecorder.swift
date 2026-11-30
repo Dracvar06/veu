@@ -13,6 +13,11 @@ final class AudioRecorder {
     /// from `engine` once it's ready).
     private var echoEngine: AVAudioEngine?
     private var useEcho = false
+    /// Echo cancellation already set up but not running (the mic stays off), so it starts
+    /// in about a third of a second instead of a second and a half.
+    private var spareEcho: AVAudioEngine?
+    private var preparingEcho = false
+    private var spareObserver: NSObjectProtocol?
     /// Bumped on every start/stop so a slow echo start that arrives too late is thrown away.
     private var generation = 0
     private var samples: [Float] = []
@@ -39,10 +44,11 @@ final class AudioRecorder {
     /// once it has taken over (`ready(false)` if it couldn't start).
     func startEchoCancellation(ready: @escaping (Bool) -> Void) {
         let gen = generation
+        let spare = takeSpare()
         DispatchQueue.global(qos: .userInitiated).async {
             let started = Date()
             let echo: AVAudioEngine?
-            do { echo = try self.makeEngine(echo: true, gen: gen) } catch {
+            do { echo = try self.makeEngine(echo: true, gen: gen, reuse: spare) } catch {
                 Log.write("echo cancellation failed: \(error.localizedDescription)")
                 echo = nil
             }
@@ -64,13 +70,54 @@ final class AudioRecorder {
         }
     }
 
-    private func makeEngine(echo: Bool, gen: Int) throws -> AVAudioEngine {
-        let engine = AVAudioEngine()
-        if echo {
-            try engine.inputNode.setVoiceProcessingEnabled(true)
-            engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
-                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+    /// Sets up echo cancellation in the background (doesn't turn the mic on). Call when idle.
+    func prepareEchoCancellation() {
+        guard spareEcho == nil, !preparingEcho else { return }
+        preparingEcho = true
+        DispatchQueue.global(qos: .utility).async {
+            let engine = try? Self.echoEngine()
+            DispatchQueue.main.async {
+                self.preparingEcho = false
+                guard let engine else { return }
+                self.keepSpare(engine)
+            }
         }
+    }
+
+    /// Frees the prepared echo cancellation (when you switch "Keep playing" off).
+    func dropEchoCancellation() {
+        if let spareObserver { NotificationCenter.default.removeObserver(spareObserver) }
+        spareObserver = nil
+        spareEcho = nil
+    }
+
+    private func takeSpare() -> AVAudioEngine? {
+        let spare = spareEcho
+        dropEchoCancellation()
+        return spare
+    }
+
+    private func keepSpare(_ engine: AVAudioEngine) {
+        dropEchoCancellation()
+        spareEcho = engine
+        // Mic or speakers changed (AirPods...): set it up again for the new ones.
+        spareObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                               object: engine, queue: .main) { [weak self] _ in
+            self?.dropEchoCancellation()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.prepareEchoCancellation() }
+        }
+    }
+
+    private static func echoEngine() throws -> AVAudioEngine {
+        let engine = AVAudioEngine()
+        try engine.inputNode.setVoiceProcessingEnabled(true)
+        engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+            AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+        return engine
+    }
+
+    private func makeEngine(echo: Bool, gen: Int, reuse: AVAudioEngine? = nil) throws -> AVAudioEngine {
+        let engine = echo ? try (reuse ?? Self.echoEngine()) : AVAudioEngine()
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -113,6 +160,7 @@ final class AudioRecorder {
             e.inputNode.removeTap(onBus: 0)
             e.stop()
         }
+        if let echoEngine { keepSpare(echoEngine) }  // ready for next time
         engine = nil
         echoEngine = nil
         useEcho = false

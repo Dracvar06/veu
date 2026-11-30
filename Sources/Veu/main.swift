@@ -1,3 +1,5 @@
+import Combine
+import CoreAudio
 import AppKit
 import AVFoundation
 import SwiftUI
@@ -48,8 +50,8 @@ if let out = arg(after: "--render-notch") {
 }
 
 // `open -n -W Veu.app --args --echo-test OUT.txt` while something plays on the speakers:
-// records 4 s normally, then switches on echo cancellation and records 5 s more, and
-// writes what Whisper heard in each part.
+// starts recording like a real "keep playing" dictation (echo cancellation prepared ahead),
+// and writes what Whisper heard before and after it took over.
 if let out = arg(after: "--echo-test") {
     let whisper = Whisper()
     let recorder = AudioRecorder()
@@ -57,22 +59,22 @@ if let out = arg(after: "--echo-test") {
     func line(_ s: String) { report += s + "\n"; try? report.write(toFile: out, atomically: true, encoding: .utf8) }
     runTest { done in
         whisper.load(path: Settings.modelURL.path) { _ in
-            line("playing=\(SpeakerMute.somethingIsPlaying()) speaker=\(SpeakerMute.outputIsSpeaker)")
-            do { try recorder.start() } catch { line("mic failed: \(error)"); return done() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-                let normal = recorder.snapshot(lastSeconds: 4)
+            recorder.prepareEchoCancellation()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {  // like a Veu that has been open a while
+                line("playing=\(SpeakerMute.somethingIsPlaying()) speaker=\(SpeakerMute.outputIsSpeaker)")
+                do { try recorder.start() } catch { line("mic failed: \(error)"); return done() }
                 let t0 = Date()
                 recorder.startEchoCancellation { ok in
+                    let before = recorder.snapshot(lastSeconds: 60)
                     line("echo cancellation ok=\(ok) after \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
-                    let before = recorder.snapshot(lastSeconds: 60).count
                     DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                         let all = recorder.stop()
-                        let cancelled = Array(all.suffix(all.count - before))
-                        line(String(format: "loudness normal=%.4f cancelled=%.4f", AudioRecorder.rms(normal), AudioRecorder.rms(cancelled)))
-                        whisper.transcribe(samples: normal, language: "en", prompt: nil) { a, _ in
-                            line("normal heard: \(a.trimmingCharacters(in: .whitespaces))")
+                        let cancelled = Array(all.suffix(all.count - before.count))
+                        line(String(format: "loudness before=%.4f cancelled=%.4f", AudioRecorder.rms(before), AudioRecorder.rms(cancelled)))
+                        whisper.transcribe(samples: all, language: "en", prompt: nil) { a, _ in
+                            line("whole recording heard: \(a.trimmingCharacters(in: .whitespaces))")
                             whisper.transcribe(samples: cancelled, language: "en", prompt: nil) { b, _ in
-                                line("cancelled heard: \(b.trimmingCharacters(in: .whitespaces))")
+                                line("after take-over heard: \(b.trimmingCharacters(in: .whitespaces))")
                                 whisper.unload(wait: true)
                                 done()
                             }
@@ -269,6 +271,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.willSleep() }
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.didWake() }
         SpeakerMute.recoverAfterCrash()
+        prepareSpeakerHandling()
+        speakerSub = prefs.$speakerMode.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { if self?.session == .idle { self?.prepareSpeakerHandling() } }
+        }
         ModelManager.shared.reuseExistingCopy()
         if ModelManager.shared.isReady {
             loadModelIfNeeded()
@@ -381,10 +387,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return recorder.stop()
     }
 
+    /// "Keep playing" sets up echo cancellation ahead of time (the mic stays off) while something
+    /// plays on the speakers, so it takes over at once; ~70 MB, freed 20 s after the sound stops.
+    private func prepareSpeakerHandling() {
+        speakerCheck?.invalidate()
+        speakerCheck = nil
+        guard prefs.speakerMode == .keepPlaying else { return recorder.dropEchoCancellation() }
+        checkSpeakers()
+        speakerCheck = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.checkSpeakers() }
+    }
+
+    private var speakerCheck: Timer?
+    private var lastPlaying = Date.distantPast
+
+    private func checkSpeakers() {
+        guard session == .idle else { return }
+        if SpeakerMute.outputIsSpeaker, SpeakerMute.somethingIsPlaying() {
+            lastPlaying = Date()
+            recorder.prepareEchoCancellation()
+        } else if Date().timeIntervalSince(lastPlaying) > 20 {
+            recorder.dropEchoCancellation()
+        }
+    }
+
     private var previewTimer: Timer?
     private var warmTimer: Timer?
     /// "Keep playing": echo cancellation has taken over, so the speakers are on again.
     private var echoOn = false
+    private var speakerSub: AnyCancellable?
     /// Decided by the first previews so later ones don't detect the language every time.
     private var previewLanguage: String?
 
@@ -458,19 +488,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.image = MenuIcon.image(recording: true)
         indicator.show(action == .command ? .command : action == .handsFree ? .handsFree : .listening)
         if prefs.livePreview { startLivePreview() }
-        if speakers {
-            // After the start sound has played. "Keep playing" mutes too, but only for the
-            // ~1.5 s echo cancellation takes to start; then the sound comes back.
+        if speakers, prefs.speakerMode == .mute {
+            // After the start sound has played.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                guard let self, case .recording = self.session, !self.echoOn else { return }
+                guard let self, case .recording = self.session else { return }
                 SpeakerMute.muteIfSpeakers()
             }
         }
         if keepPlaying {
+            // The sound keeps playing; echo cancellation takes over in about a third of a second.
             recorder.startEchoCancellation { [weak self] ok in
-                guard let self, ok, case .recording = self.session else { return }
-                self.echoOn = true
-                SpeakerMute.restore()
+                guard let self, case .recording = self.session else { return }
+                self.echoOn = ok
+                if !ok { SpeakerMute.muteIfSpeakers() }  // couldn't start: mute instead
             }
         }
     }
