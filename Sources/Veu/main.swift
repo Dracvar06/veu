@@ -22,6 +22,27 @@ func runTest(_ body: (@escaping () -> Void) -> Void) -> Never {
 
 // `Veu --render-notch out.png`: draws the notch view offscreen (for checking the design
 // and for the README) without touching the screen.
+// `Veu --click-test`: shows a card for a moment; prints the window and the part that takes clicks.
+if args.contains("--click-test") {
+    MainActor.assumeIsolated {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.finishLaunching()
+        let indicator = Indicator()
+        for state in [Indicator.State.suggest("Veu", "view"), .lecture] {
+            indicator.show(state)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
+            let mine = wins.first { ($0[kCGWindowOwnerPID as String] as? Int32) == getpid() }
+            let b = mine?[kCGWindowBounds as String] as? [String: CGFloat] ?? [:]
+            print("\(state): window w=\(Int(b["Width"] ?? 0)) h=\(Int(b["Height"] ?? 0))",
+                  "clickable", indicator.shapeOnScreen.map { "w=\(Int($0.width)) h=\(Int($0.height))" } ?? "none")
+        }
+        indicator.hide()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+    }
+    exit(0)
+}
+
 // `Veu --pin-test`: does a window go into the fixed layer that doesn't slide between desktops?
 if args.contains("--pin-test") {
     MainActor.assumeIsolated {

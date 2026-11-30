@@ -81,11 +81,14 @@ final class Indicator {
             }
         }
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.state = state }
-        // Buttons are clickable only while the hands-free controls are showing.
+        // Buttons are clickable only while controls are showing, and only on the black shape:
+        // the rest of the window lets clicks through to the menu bar and apps underneath.
         switch state {
-        case .handsFree, .result, .lecture, .saved, .suggest: panel.ignoresMouseEvents = false
-        default: panel.ignoresMouseEvents = true
+        case .handsFree, .result, .lecture, .saved, .suggest: wantsClicks = true
+        default: wantsClicks = false
         }
+        watchMouse()
+        updateClickThrough()
         if state != .lecture { model.hover = false; model.lectureNote = nil }
 
         timer?.invalidate()
@@ -134,9 +137,53 @@ final class Indicator {
         let work = DispatchWorkItem { [weak self] in
             panel.orderOut(nil)
             self?.model.reset()
+            self?.stopWatchingMouse()
         }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+
+    // MARK: Clicks only on the visible shape
+
+    private var wantsClicks = false
+    private var mouseMonitors: [Any] = []
+
+    /// Follows the mouse while the indicator is up, so the window takes clicks only when the
+    /// pointer is over the black shape (a window that accepts clicks takes them everywhere,
+    /// even where it's see-through, which blocked the menu-bar icons next to the notch).
+    private func watchMouse() {
+        guard mouseMonitors.isEmpty else { return }
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
+            self?.updateClickThrough()
+        }) { mouseMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
+            self?.updateClickThrough()
+            return event
+        }) { mouseMonitors.append(local) }
+    }
+
+    private func stopWatchingMouse() {
+        mouseMonitors.forEach(NSEvent.removeMonitor)
+        mouseMonitors.removeAll()
+    }
+
+    /// The black shape on screen (screen coordinates), with a little margin.
+    var shapeOnScreen: NSRect? {
+        guard let panel, model.shapeFrame.width > 0 else { return nil }
+        let f = model.shapeFrame
+        return NSRect(x: panel.frame.minX + f.minX, y: panel.frame.maxY - f.maxY,
+                      width: f.width, height: f.height).insetBy(dx: -4, dy: -4)
+    }
+
+    func updateClickThrough() {
+        guard let panel else { return }
+        let inside = wantsClicks && (shapeOnScreen?.contains(NSEvent.mouseLocation) ?? false)
+        if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
+        // The window may stop hearing the mouse before SwiftUI sees it leave.
+        if !inside, model.hover {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { model.hover = false }
+        }
     }
 
     private func makePanel() -> NSPanel {
@@ -201,6 +248,8 @@ final class IndicatorModel: ObservableObject {
     @Published var live = ""
     /// Lectures keep the notch small; hovering shows Pause and Stop.
     @Published var hover = false
+    /// Where the visible shape is inside the window (top-left origin), for click-through.
+    var shapeFrame: CGRect = .zero
     /// Keeps the lecture controls open with a message (e.g. after the Mac slept).
     @Published var lectureNote: String?
 
@@ -305,6 +354,7 @@ struct IndicatorView: View {
             }
             .frame(width: width + 16, height: height, alignment: .top)
             .clipped()
+            .reportShapeFrame(to: model)
             .contentShape(Rectangle())
             .onHover { inside in
                 guard model.state == .lecture else { return }
@@ -453,6 +503,7 @@ struct IndicatorView: View {
                 .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.1)))
                 .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
         }
+        .reportShapeFrame(to: model)
         .scaleEffect(model.open ? 1 : 0.85)
         .opacity(model.open ? 1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -634,5 +685,17 @@ enum MenuIcon {
         image.isTemplate = !recording
         image.accessibilityDescription = "Veu"
         return image
+    }
+}
+
+private extension View {
+    /// Tells the model where this view sits in the window, so only it takes clicks.
+    func reportShapeFrame(to model: IndicatorModel) -> some View {
+        background(GeometryReader { g in
+            let frame = g.frame(in: .global)
+            Color.clear
+                .onAppear { model.shapeFrame = frame }
+                .onChange(of: frame) { _, new in model.shapeFrame = new }
+        })
     }
 }
