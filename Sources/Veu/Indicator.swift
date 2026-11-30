@@ -5,7 +5,7 @@ import SwiftUI
 /// (like boringNotch); elsewhere it's a small glass pill under the menu bar.
 /// It exists only while Veu is busy, and is marked so Mission Control ignores it.
 final class Indicator {
-    enum State: Equatable { case listening, handsFree, command, writing, message(String), result(String) }
+    enum State: Equatable { case listening, handsFree, command, writing, message(String), result(String), lecture, saved(String) }
 
     let model = IndicatorModel()
     private var panel: NSPanel?
@@ -24,6 +24,18 @@ final class Indicator {
     var onCopy: () -> Void {
         get { model.onCopy }
         set { model.onCopy = newValue }
+    }
+    var onOpen: () -> Void {
+        get { model.onOpen }
+        set { model.onOpen = newValue }
+    }
+
+    /// "Transcript saved" with an Open button, for a few seconds.
+    func saved(_ name: String, seconds: Double = 8) {
+        show(.saved(name))
+        let work = DispatchWorkItem { [weak self] in self?.hide() }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     /// Shows text that had nowhere to go, with a Copy button, for a few seconds.
@@ -54,11 +66,15 @@ final class Indicator {
         }
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.state = state }
         // Buttons are clickable only while the hands-free controls are showing.
-        if case .result = state { panel.ignoresMouseEvents = false } else { panel.ignoresMouseEvents = state != .handsFree }
+        switch state {
+        case .handsFree, .result, .lecture, .saved: panel.ignoresMouseEvents = false
+        default: panel.ignoresMouseEvents = true
+        }
+        if state != .lecture { model.hover = false }
 
         timer?.invalidate()
         timer = nil
-        if state == .listening || state == .handsFree || state == .command {
+        if state == .listening || state == .handsFree || state == .command || state == .lecture {
             timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
                 guard let self else { return }
                 self.model.push(self.model.paused ? 0 : self.levelSource())
@@ -152,6 +168,9 @@ final class IndicatorModel: ObservableObject {
     var onPauseToggle: () -> Void = {}
     var onStop: () -> Void = {}
     var onCopy: () -> Void = {}
+    var onOpen: () -> Void = {}
+    /// Lectures keep the notch small; hovering shows Pause and Stop.
+    @Published var hover = false
 
     static let side: CGFloat = 78       // width of each "ear" next to the notch
     static let controlsHeight: CGFloat = 44
@@ -201,7 +220,8 @@ struct IndicatorView: View {
 
     private var showsSecondRow: Bool {
         switch model.state {
-        case .handsFree, .message, .result: return true
+        case .handsFree, .message, .result, .saved: return true
+        case .lecture: return model.hover
         default: return false
         }
     }
@@ -229,6 +249,11 @@ struct IndicatorView: View {
             }
             .frame(width: width + 16, height: height, alignment: .top)
             .clipped()
+            .contentShape(Rectangle())
+            .onHover { inside in
+                guard model.state == .lecture else { return }
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { model.hover = inside }
+            }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -236,8 +261,10 @@ struct IndicatorView: View {
 
     @ViewBuilder private var rightSide: some View {
         switch model.state {
-        case .listening, .handsFree:
+        case .listening, .handsFree, .lecture:
             timerText
+        case .saved:
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(.green)
         case .command:
             Image(systemName: "sparkles").font(.system(size: 13, weight: .semibold)).foregroundStyle(Brand.gold)
         case .writing:
@@ -252,9 +279,10 @@ struct IndicatorView: View {
 
     @ViewBuilder private var secondRow: some View {
         switch model.state {
-        case .handsFree:
+        case .handsFree, .lecture:
             HStack(spacing: 10) {
-                Text(model.paused ? "Paused" : "Listening")
+                Text(model.state == .lecture ? (model.paused ? "Lecture paused" : "Recording lecture")
+                     : (model.paused ? "Paused" : "Listening"))
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.6))
                 Spacer()
@@ -277,6 +305,16 @@ struct IndicatorView: View {
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 CopyButton { model.onCopy() }
+            }
+            .padding(.leading, 22).padding(.trailing, 16)
+        case .saved(let name):
+            HStack(spacing: 10) {
+                Text(name)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CopyButton(title: "Open", symbol: "doc.text") { model.onOpen() }
             }
             .padding(.leading, 22).padding(.trailing, 16)
         default:
@@ -305,10 +343,11 @@ struct IndicatorView: View {
                 Text(pillLabel)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .lineLimit(1).minimumScaleFactor(0.75)
-                if model.state == .listening || model.state == .handsFree { timerText }
+                if model.state == .listening || model.state == .handsFree || model.state == .lecture { timerText }
             }
             if case .result = model.state { CopyButton { model.onCopy() } }
-            if model.state == .handsFree {
+            if case .saved = model.state { CopyButton(title: "Open", symbol: "doc.text") { model.onOpen() } }
+            if model.state == .handsFree || model.state == .lecture {
                 HStack(spacing: 8) {
                     ControlButton(symbol: model.paused ? "play.fill" : "pause.fill", help: "Pause",
                                   tint: .white.opacity(0.16)) { model.onPauseToggle() }
@@ -331,9 +370,10 @@ struct IndicatorView: View {
     private var pillLabel: String {
         switch model.state {
         case .listening, .handsFree: return model.paused ? "Paused" : "Listening"
+        case .lecture: return model.paused ? "Lecture paused" : "Lecture"
         case .command: return "Command"
         case .writing: return "Writing…"
-        case .message(let text), .result(let text): return text
+        case .message(let text), .result(let text), .saved(let text): return text
         }
     }
 
@@ -353,7 +393,7 @@ struct IndicatorView: View {
 
     private var isMoving: Bool {
         switch model.state {
-        case .message, .result: return false
+        case .message, .result, .saved: return false
         default: break
         }
         return !model.paused
@@ -362,7 +402,7 @@ struct IndicatorView: View {
     private var barColor: Color {
         switch model.state {
         case .command: return Brand.gold
-        case .message, .result: return .white.opacity(0.45)
+        case .message, .result, .saved: return .white.opacity(0.45)
         default: return model.paused ? .white.opacity(0.45) : Brand.red
         }
     }
@@ -373,12 +413,12 @@ struct IndicatorView: View {
         let base = Self.shape[i]
         if model.paused { return 18 * base * 0.35 }
         switch model.state {
-        case .listening, .handsFree, .command:
+        case .listening, .handsFree, .command, .lecture:
             let wobble = 0.85 + 0.15 * sin(t * 9 + Double(i) * 1.7)
             return max(4, 18 * base * (0.38 + 0.62 * model.level) * wobble)
         case .writing:
             return max(3.5, 18 * base * (0.4 + 0.6 * (1 + sin(t * 5 - Double(i) * 0.9)) / 2))
-        case .message, .result:
+        case .message, .result, .saved:
             return 18 * base * 0.35
         }
     }
@@ -386,12 +426,14 @@ struct IndicatorView: View {
 
 /// "Copy" button for text that had nowhere to go.
 struct CopyButton: View {
+    var title = "Copy"
+    var symbol = "doc.on.doc"
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
         Button(action: action) {
-            Label("Copy", systemImage: "doc.on.doc")
+            Label(title, systemImage: symbol)
                 .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 11).frame(height: 26)

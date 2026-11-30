@@ -14,7 +14,7 @@ enum TextCleaner {
         "subtítols", "subtítulos", "[música]", "(música)", "[music]", "[blank_audio]",
     ]
 
-    static func clean(_ raw: String, removeFillers: Bool = true) -> String {
+    static func clean(_ raw: String, removeFillers: Bool = true, capitalize: Bool = true) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!"))
         if hallucinations.contains(where: { lower == $0.trimmingCharacters(in: CharacterSet(charactersIn: " .!")) }) {
@@ -38,7 +38,7 @@ enum TextCleaner {
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Capital letter at the start, and after ". " where a filler was removed.
-        if let first = text.first, first.isLowercase {
+        if capitalize, let first = text.first, first.isLowercase {
             text = first.uppercased() + text.dropFirst()
         }
         return capitalizeAfterSentenceEnds(text)
@@ -72,6 +72,10 @@ enum TextCleaner {
             result += ns.substring(from: last)
             out = result
         }
+        // A whole short sentence said again and again ("Part 32. Part 32. Part 32."),
+        // but never words across a full stop ("…the lab. The lab was…" stays).
+        let sentence = #"(?<![\p{L}\p{N}'’])([\p{Lu}\p{N}][\p{L}\p{N}'’]*(?:\s+[\p{L}\p{N}'’]+){0,3})([.!?])(?:\s+\1\2)+(?=\s|$)"#
+        out = out.replacingOccurrences(of: sentence, with: "$1$2", options: .regularExpression)
         return out
     }
 

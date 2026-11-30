@@ -3,14 +3,26 @@ import Foundation
 /// Optional AI help from a small local model in Ollama. Nothing leaves the Mac.
 enum Ollama {
     static let base = URL(string: "http://127.0.0.1:11434")!
-    /// The model leaves memory this long after its last use.
-    static let keepAlive = "2m"
+    /// The model leaves memory right after it answers ("0"). `warm` loads it while you're
+    /// still speaking, so the reload costs no waiting and memory is used only for a few seconds.
+    static let keepAlive = "0"
+
+    /// Starts loading `model` now (call when recording starts). If the dictation is cancelled,
+    /// it unloads itself after 30 seconds.
+    static func warm(_ model: String) {
+        var req = URLRequest(url: base.appendingPathComponent("api/generate"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model, "keep_alive": "30s"])
+        URLSession.shared.dataTask(with: req) { _, _, _ in }.resume()
+    }
 
     struct Model: Identifiable { let name: String; let sizeGB: Double; var id: String { name } }
 
     /// The small model we tested and recommend (see README for the comparison).
     static let recommended = "qwen3.5:2b"
-    static let recommendedSize = "3.1 GB download, about 3.6 GB of memory for two minutes after each use"
+    static let recommendedSize = "3.1 GB download; uses about 3.6 GB only while you speak and for about a second after"
 
     static func isRunning() -> Bool {
         var req = URLRequest(url: base.appendingPathComponent("api/version"))

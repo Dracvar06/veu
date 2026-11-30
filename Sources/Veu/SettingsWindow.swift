@@ -28,7 +28,7 @@ final class SettingsWindowController {
 }
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case setup, general, keys, languages, writing, words, ai
+    case setup, general, keys, languages, writing, words, lectures, ai
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -38,6 +38,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .languages: return "Languages"
         case .writing: return "Writing"
         case .words: return "Words"
+        case .lectures: return "Lectures"
         case .ai: return "AI"
         }
     }
@@ -49,6 +50,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .languages: return "globe"
         case .writing: return "text.alignleft"
         case .words: return "character.book.closed"
+        case .lectures: return "graduationcap"
         case .ai: return "sparkles"
         }
     }
@@ -113,6 +115,7 @@ struct SettingsView: View {
                     case .languages: LanguagesPane(prefs: prefs)
                     case .writing: WritingPane(prefs: prefs)
                     case .words: WordsPane(prefs: prefs, state: state)
+                    case .lectures: LecturesPane(prefs: prefs)
                     case .ai: AIPane(prefs: prefs, state: state)
                     }
                 }
@@ -464,7 +467,7 @@ struct AIPane: View {
                     }
                 }
                 .pickerStyle(.radioGroup).labelsHidden()
-                Hint(text: "Smaller models are faster and use less memory. Veu frees the model's memory two minutes after you last used it. Recommended: \(Ollama.recommended) (about \(Ollama.recommendedSize)).")
+                Hint(text: "Smaller models are faster and use less memory. Veu loads the model while you speak and frees its memory as soon as it has answered. Recommended: \(Ollama.recommended) (about \(Ollama.recommendedSize)).")
                 if !state.ollamaModels.contains(where: { $0.name == Ollama.recommended }) {
                     Text("To get it, run this in Terminal:  ollama pull \(Ollama.recommended)").font(.callout.monospaced()).textSelection(.enabled)
                 }
@@ -476,5 +479,81 @@ struct AIPane: View {
             Label("Command mode: select text, hold \(prefs.shortcuts[.command]?.title ?? "the command keys") and say what to change.", systemImage: "wand.and.stars")
             Hint(text: "If the model takes too long or changes too much, Veu pastes what you said instead.")
         }
+    }
+}
+
+// MARK: - Lectures
+
+struct LecturesPane: View {
+    @ObservedObject var prefs: Prefs
+    @State private var recent: [URL] = []
+
+    var body: some View {
+        PaneHeader(title: "Lectures", subtitle: "Record a whole class and get a transcript with timestamps. All on this Mac.")
+        Card {
+            Label("Start from the menu-bar icon › Record a lecture\(keyHint). Hover over the notch for Pause and Stop.",
+                  systemImage: "record.circle")
+            Hint(text: "Veu transcribes every five minutes while it records, so the transcript is ready a few seconds after you stop. Your Mac won't fall asleep while it records.")
+        }
+        Card {
+            Text("Save transcripts in").font(.headline)
+            HStack {
+                Image(systemName: "folder").foregroundStyle(.secondary)
+                Text(prefs.lectureFolder.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button("Choose…") { choose() }
+                Button("Open") { open(prefs.lectureFolderURL) }
+            }
+            Hint(text: "Tip: pick a folder inside your notes app (like an Obsidian vault) to find lectures with your notes.")
+            Toggle("Also keep the audio (about 25 MB per hour)", isOn: $prefs.keepLectureAudio)
+        }
+        if !recent.isEmpty {
+            Card {
+                Text("Recent").font(.headline)
+                ForEach(recent, id: \.self) { url in
+                    Button { open(url) } label: {
+                        Label(url.deletingPathExtension().lastPathComponent, systemImage: "doc.text")
+                    }
+                    .buttonStyle(.link)
+                }
+            }
+        }
+        Card {
+            Label("Ask before you record other people. Many schools and countries require permission.",
+                  systemImage: "hand.raised").font(.callout).foregroundStyle(.secondary)
+        }
+        Spacer().onAppear(perform: loadRecent)
+    }
+
+    private var keyHint: String {
+        guard let combo = prefs.shortcuts[.lecture], !combo.isOff else { return " (or set a key in Keys)" }
+        return " or press \(combo.title)"
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = prefs.lectureFolderURL
+        if panel.runModal() == .OK, let url = panel.url { prefs.lectureFolder = url.path; loadRecent() }
+    }
+
+    private func open(_ url: URL) {
+        try? FileManager.default.createDirectory(at: prefs.lectureFolderURL, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
+    private func loadRecent() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: prefs.lectureFolderURL,
+                                                                   includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        recent = files.filter { $0.pathExtension == "md" && $0.lastPathComponent.hasPrefix("Lecture") }
+            .sorted { a, b in
+                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return da > db
+            }
+            .prefix(5).map { $0 }
     }
 }

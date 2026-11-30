@@ -72,6 +72,22 @@ if let i = args.firstIndex(of: "--command"), i + 2 < args.count {
     }
 }
 
+// `Veu --lecture file.wav`: lecture transcription (5-minute pieces, timestamps).
+if let path = arg(after: "--lecture") {
+    let whisper = Whisper()
+    runTest { done in
+        whisper.load(path: Settings.modelURL.path) { _ in
+            let start = Date()
+            LectureSession.transcribeFile(URL(fileURLWithPath: path), whisper: whisper) { segs in
+                for s in segs { print("[\(LectureSession.clock(s.start))] \(s.text.trimmingCharacters(in: .whitespaces))") }
+                print("segments: \(segs.count), time: \(Int(Date().timeIntervalSince(start))) s")
+                whisper.unload(wait: true)
+                done()
+            }
+        }
+    }
+}
+
 // `Veu --transcribe file.wav [--lang ca]`: speech to text.
 if let path = arg(after: "--transcribe") {
     let whisper = Whisper()
@@ -120,6 +136,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var targetApp: String?
     /// Command mode: the text that was selected when you started.
     private var selection: String?
+    private var lecture: LectureSession?
+    private var lastLecture: URL?
     private var lastText = "" { didSet { SettingsWindowController.shared.state.lastDictation = lastText } }
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -129,9 +147,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
-        indicator.levelSource = { [weak self] in self?.recorder.level ?? 0 }
+        indicator.levelSource = { [weak self] in self?.lecture?.level ?? self?.recorder.level ?? 0 }
         indicator.onPauseToggle = { [weak self] in self?.togglePause() }
-        indicator.onStop = { [weak self] in self?.finish() }
+        indicator.onStop = { [weak self] in
+            if self?.lecture != nil { self?.stopLecture() } else { self?.finish() }
+        }
+        indicator.onOpen = { [weak self] in
+            if let url = self?.lastLecture { NSWorkspace.shared.open(url) }
+            self?.indicator.hide()
+        }
         indicator.onCopy = { [weak self] in
             guard let self else { return }
             Paster.copy(self.lastText)
@@ -221,17 +245,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch action {
         case .handsFree:
             if session == .recording(.handsFree) { finish() } else { start(.handsFree) }
+        case .lecture:
+            if lecture != nil { stopLecture() } else { startLecture() }
         case .dictate, .command:
             start(action)
         }
     }
 
     private func released(_ action: Action) {
-        if action != .handsFree, session == .recording(action) { finish() }
+        if !action.isToggle, session == .recording(action) { finish() }
     }
 
     private func cancelled(escape: Bool) {
-        guard case .recording(let action) = session else { return }
+        guard case .recording(let action) = session, action != .lecture else { return }  // Esc never throws a lecture away
         // Fn + Shift + arrow is a text-selection shortcut: if a key follows right after
         // starting hands-free, that's what you meant, so quietly stop.
         if action == .handsFree, !escape, Date().timeIntervalSince(startedAt) > 0.8 { return }
@@ -245,6 +271,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Recording
 
     private func start(_ action: Action) {
+        if lecture != nil {
+            indicator.flash("A lecture is recording")
+            return
+        }
         guard session == .idle else { return }
         guard ModelManager.shared.isReady else {
             SettingsWindowController.shared.show(tab: .setup)
@@ -271,6 +301,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         targetApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         selection = nil
         if action == .command { Paster.selectedText { [weak self] in self?.selection = $0 } }
+        // Load the AI model while you speak (it leaves memory right after it answers).
+        if !prefs.aiModel.isEmpty, action == .command || prefs.style(for: targetApp) != .exact {
+            Ollama.warm(prefs.aiModel)
+        }
         idleUnload?.cancel()
         loadModelIfNeeded()  // if it was resting, it loads while you speak
         play("Tink")
@@ -279,6 +313,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func togglePause() {
+        if let lecture {
+            lecture.paused.toggle()
+            indicator.setPaused(lecture.paused)
+            return
+        }
         guard session == .recording(.handsFree) else { return }
         recorder.paused.toggle()
         indicator.setPaused(recorder.paused)
@@ -308,6 +347,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             runDictation(samples, style: prefs.style(for: targetApp))
         }
     }
+
+    // MARK: Lectures
+
+    @objc private func startLecture() {
+        guard lecture == nil, session == .idle else { return }
+        guard ModelManager.shared.isReady, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            SettingsWindowController.shared.show(tab: .setup)
+            return
+        }
+        idleUnload?.cancel()
+        loadModelIfNeeded()
+        do {
+            let new = try LectureSession(whisper: whisper)
+            try new.start()
+            lecture = new
+        } catch {
+            indicator.flash("Couldn't start: \(error.localizedDescription)", seconds: 3)
+            Log.write("lecture start failed: \(error.localizedDescription)")
+            return
+        }
+        session = .recording(.lecture)
+        play("Tink")
+        statusItem.button?.image = MenuIcon.image(recording: true)
+        indicator.show(.lecture)
+    }
+
+    @objc private func stopLecture() {
+        guard let current = lecture else { return }
+        lecture = nil
+        session = .idle
+        play("Pop")
+        statusItem.button?.image = MenuIcon.image(recording: false)
+        indicator.show(.writing)
+        current.stop { [weak self] url in
+            guard let self else { return }
+            self.lastLecture = url
+            self.indicator.saved(url.deletingPathExtension().lastPathComponent)
+            self.scheduleIdleUnload()
+        }
+    }
+
+    @objc private func togglePauseFromMenu() { togglePause() }
+
+    @objc private func discardLecture() {
+        guard let current = lecture else { return }
+        let alert = NSAlert()
+        alert.messageText = "Throw away this lecture recording?"
+        alert.informativeText = "The audio and the transcript so far will be deleted."
+        alert.addButton(withTitle: "Throw Away")
+        alert.addButton(withTitle: "Keep Recording")
+        alert.buttons.first?.hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        lecture = nil
+        current.discard()
+        session = .idle
+        statusItem.button?.image = MenuIcon.image(recording: false)
+        indicator.flash("Lecture thrown away")
+        scheduleIdleUnload()
+    }
+
+    @objc private func openLectures() { NSWorkspace.shared.open(prefs.lectureFolderURL) }
 
     // MARK: Writing
 
@@ -371,9 +472,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let string = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
               let comps = URLComponents(string: string) else { return }
-        if comps.host == "settings" {  // veu://settings/words
+        if comps.host == "settings" {  // veu://settings/words — safe: only shows the window
             let tab = SettingsTab(rawValue: comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
             return SettingsWindowController.shared.show(tab: tab)
+        }
+        // Everything below records or types, so a web page must never be able to trigger it.
+        // Developers turn it on with: defaults write local.veu.app testHooks -bool true
+        guard UserDefaults.standard.bool(forKey: "testHooks") else {
+            Log.write("ignored \(comps.host ?? "?") link: test hooks are off")
+            return
+        }
+        if comps.host == "lecture" {  // veu://lecture/start, veu://lecture/stop
+            return comps.path == "/stop" ? stopLecture() : startLecture()
         }
         guard comps.host == "transcribe",
               let file = comps.queryItems?.first(where: { $0.name == "file" })?.value,
@@ -422,6 +532,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         langItem.submenu = langMenu
         menu.addItem(langItem)
+
+        if let lecture {
+            let mins = Int(lecture.recordedSeconds / 60)
+            menu.addItem(item("Stop lecture (\(mins) min) and save", #selector(stopLecture)))
+            menu.addItem(item(lecture.paused ? "Resume lecture" : "Pause lecture", #selector(togglePauseFromMenu)))
+            menu.addItem(item("Throw away this lecture…", #selector(discardLecture)))
+        } else {
+            menu.addItem(item("Record a lecture", #selector(startLecture)))
+        }
+        menu.addItem(item("Open lectures folder", #selector(openLectures)))
+        menu.addItem(.separator())
 
         let again = item("Paste last dictation again", #selector(pasteLast))
         again.isEnabled = !lastText.isEmpty

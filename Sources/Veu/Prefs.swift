@@ -74,6 +74,16 @@ final class Prefs: ObservableObject {
     /// Minutes of no dictation before the speech model is freed. 0 = keep it loaded.
     @Published var idleMinutes: Int { didSet { d.set(idleMinutes, forKey: "idleMinutes") } }
 
+    // Lectures
+    @Published var lectureFolder: String { didSet { d.set(lectureFolder, forKey: "lectureFolder") } }
+    @Published var keepLectureAudio: Bool { didSet { d.set(keepLectureAudio, forKey: "keepLectureAudio") } }
+
+    static var defaultLectureFolder: String {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Veu Lectures").path
+    }
+    var lectureFolderURL: URL { URL(fileURLWithPath: lectureFolder, isDirectory: true) }
+
     /// Apps that get a style unless you change it. Bundle id -> style.
     static let builtInStyles: [String: WritingStyle] = [
         // Chats
@@ -106,6 +116,8 @@ final class Prefs: ObservableObject {
         sounds = d.object(forKey: "sounds") as? Bool ?? true
         placement = IndicatorPlacement(rawValue: d.string(forKey: "placement") ?? "") ?? .automatic
         idleMinutes = d.object(forKey: "idleMinutes") as? Int ?? 10
+        lectureFolder = d.string(forKey: "lectureFolder") ?? Self.defaultLectureFolder
+        keepLectureAudio = d.object(forKey: "keepLectureAudio") as? Bool ?? true
         words = Self.loadWords()
     }
 
@@ -145,7 +157,11 @@ final class Prefs: ObservableObject {
 
     func resetAll() {
         for key in ["shortcuts", "language", "autoLanguages", "aiModel", "styles", "defaultStyle", "removeFillers",
-                    "smartSpace", "sounds", "placement", "idleMinutes"] { d.removeObject(forKey: key) }
+                    "smartSpace", "sounds", "placement", "idleMinutes", "lectureFolder", "keepLectureAudio"] {
+            d.removeObject(forKey: key)
+        }
+        lectureFolder = Self.defaultLectureFolder
+        keepLectureAudio = true
         shortcuts = Dictionary(uniqueKeysWithValues: Action.allCases.map { ($0, $0.defaultCombo) })
         language = "auto"
         autoLanguages = Self.defaultAutoLanguages()

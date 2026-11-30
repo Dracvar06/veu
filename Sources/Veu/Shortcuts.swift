@@ -57,7 +57,7 @@ struct KeyCombo: Codable, Hashable, Identifiable {
 
 /// The three things you can do with the keyboard.
 enum Action: String, CaseIterable, Identifiable, Codable {
-    case dictate, handsFree, command
+    case dictate, handsFree, command, lecture
     var id: String { rawValue }
 
     var title: String {
@@ -65,14 +65,19 @@ enum Action: String, CaseIterable, Identifiable, Codable {
         case .dictate: return "Dictate (hold)"
         case .handsFree: return "Hands-free (press to start, press to stop)"
         case .command: return "Command mode (hold)"
+        case .lecture: return "Lecture (press to start, press to stop)"
         }
     }
+
+    /// Press once to start, again to stop (instead of holding).
+    var isToggle: Bool { self == .handsFree || self == .lecture }
 
     var help: String {
         switch self {
         case .dictate: return "Hold the keys, speak, let go. The text appears where your cursor is."
         case .handsFree: return "Press once to start and once to stop. Pause and Stop buttons appear in the notch."
         case .command: return "Select text, hold the keys and say what to do (\"make it shorter\", \"tradueix-ho a l'anglès\"). With nothing selected, it writes what you ask for. Needs AI cleanup."
+        case .lecture: return "Records a whole class and saves a transcript with timestamps (Settings › Lectures). You can also start it from the menu-bar icon."
         }
     }
 
@@ -81,6 +86,7 @@ enum Action: String, CaseIterable, Identifiable, Codable {
         case .dictate: return KeyCombo(fn: true, control: true)
         case .handsFree: return KeyCombo(fn: true, shift: true)
         case .command: return KeyCombo(fn: true, option: true)
+        case .lecture: return .off
         }
     }
 }

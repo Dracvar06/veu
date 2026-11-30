@@ -102,16 +102,39 @@ final class Whisper {
         return best
     }
 
+    /// A piece of a long recording, with times in seconds from the start of `samples`.
+    struct Segment { let start: Double; let end: Double; let text: String }
+
+    /// For lectures: transcribes with timestamps. Calls `done` on the main thread.
+    func transcribeSegments(samples: [Float], language: String, candidates: [String], prompt: String?,
+                            done: @escaping (_ segments: [Segment], _ language: String) -> Void) {
+        queue.async {
+            let start = Date()
+            let (segments, used) = self.runSegments(samples: samples, language: language, candidates: candidates,
+                                                    prompt: prompt, timestamps: true)
+            Log.write("lecture chunk: \(samples.count / 16000) s of audio in \(Int(Date().timeIntervalSince(start))) s, \(segments.count) segments, lang=\(used)")
+            DispatchQueue.main.async { done(segments, used) }
+        }
+    }
+
     /// Must run on `queue`.
     private func run(samples: [Float], language requested: String, candidates: [String] = ["en"],
                      prompt: String?) -> (String, String) {
-        guard let context else { return ("", requested) }
+        let (segments, used) = runSegments(samples: samples, language: requested, candidates: candidates,
+                                           prompt: prompt, timestamps: false)
+        return (segments.map(\.text).joined(), used)
+    }
+
+    /// Must run on `queue`.
+    private func runSegments(samples: [Float], language requested: String, candidates: [String],
+                             prompt: String?, timestamps: Bool) -> ([Segment], String) {
+        guard let context else { return ([], requested) }
         let language = requested == "auto" ? detectLanguage(samples, candidates: candidates) : requested
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         params.n_threads = threads
         params.translate = false
         params.no_context = true
-        params.no_timestamps = true
+        params.no_timestamps = !timestamps
         params.single_segment = false
         params.print_special = false
         params.print_progress = false
@@ -135,15 +158,18 @@ final class Whisper {
         }
         guard status == 0 else {
             Log.write("whisper_full failed: \(status)")
-            return ("", language)
+            return ([], language)
         }
-        var text = ""
+        var segments: [Segment] = []
         for i in 0..<whisper_full_n_segments(context) {
-            if let segment = whisper_full_get_segment_text(context, i) {
-                text += String(cString: segment)
+            if let text = whisper_full_get_segment_text(context, i) {
+                // Whisper times are in hundredths of a second.
+                segments.append(Segment(start: Double(whisper_full_get_segment_t0(context, i)) / 100,
+                                        end: Double(whisper_full_get_segment_t1(context, i)) / 100,
+                                        text: String(cString: text)))
             }
         }
         let usedLanguage = whisper_lang_str(whisper_full_lang_id(context)).map { String(cString: $0) } ?? language
-        return (text, usedLanguage)
+        return (segments, usedLanguage)
     }
 }

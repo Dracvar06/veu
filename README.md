@@ -14,6 +14,7 @@ Everything runs on your Mac. No account, no subscription, nothing sent anywhere.
 - **Hold to dictate.** Hold <kbd>Fn</kbd> + <kbd>Control</kbd>, speak, let go. The text is typed where your cursor is, in any app.
 - **Hands-free.** Press <kbd>Fn</kbd> + <kbd>Shift</kbd> once to start and once to stop. Pause and Stop buttons appear in the notch.
 - **Command mode.** Select some text, hold <kbd>Fn</kbd> + <kbd>Option</kbd> and say what to do: "make it shorter", "make this more formal", "translate to English". With nothing selected, it writes what you ask for.
+- **Lecture mode.** Record a whole class from the menu-bar icon. Veu transcribes it in five-minute pieces *while* it records, so a timestamped Markdown transcript (and, if you want, a small audio file) is ready seconds after you stop. Your Mac stays awake, and a stray Esc can't throw the recording away. Nothing is uploaded, unlike cloud note-takers.
 - **Lives in the notch.** Like boringNotch, Veu grows out of the MacBook notch while it works, then disappears. On screens without a notch it's a small pill. When it isn't working it has no windows at all, so nothing shows up in Mission Control.
 - **A style per app.** Casual in WhatsApp, Telegram and Messages; proper sentences in Mail and Pages; exactly what you said in Terminal and code editors. You can change any of them.
 - **Your words, spelled your way.** Add names and words ("Claude", "Raspberry Pi", your friends' names) and the wrong spellings Whisper sometimes uses, and Veu fixes them every time.
@@ -35,6 +36,7 @@ Everything can be changed in **Settings** (menu-bar icon › Settings…, or <kb
 | Languages | One fixed language, or which languages auto-detect chooses between |
 | Writing | Remove "um/uh", automatic spaces, the default style, a style for each app |
 | Words | Your word list and their wrong spellings |
+| Lectures | Where transcripts are saved (any folder, e.g. inside your notes app), keep the audio or not |
 | AI | Which local model tidies text and powers command mode (or off) |
 
 <p align="center"><img src="docs/settings-setup.png" width="420" alt="Setup tab"> <img src="docs/settings-keys.png" width="420" alt="Keys tab"></p>
@@ -66,11 +68,12 @@ and choose it in Settings › AI. We tested small models on Catalan, Spanish and
 | qwen3:1.7b | 1.1 GB | ~0.4 s | No punctuation in Catalan, made up words |
 | **qwen3.5:2b** | 3.6 GB | ~0.5–1 s | Good punctuation, never translated by mistake, all commands worked |
 
-The model leaves memory two minutes after you last use it. If it's slow or changes too much, Veu pastes what you said instead. Apple's built-in on-device model was also tested and isn't used: it doesn't support Catalan and translated text into Spanish.
+Veu starts loading the model the moment you press the keys (while you're still talking) and frees its memory as soon as it has answered, so it uses memory only for the few seconds you're dictating. If it's slow or changes too much, Veu pastes what you said instead. Apple's built-in on-device model was also tested and isn't used: it doesn't support Catalan and translated text into Spanish.
 
 ## Privacy
 
-- Audio is recorded only while you hold the keys (or while hands-free is on). The macOS orange microphone dot shows exactly when.
+- Audio is recorded only while you hold the keys (or while hands-free or a lecture is on). The macOS orange microphone dot shows exactly when.
+- Lecture transcripts and audio are saved only in the folder you choose. Ask before you record other people: many schools and countries require permission.
 - Speech is turned into text on your Mac by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). The optional AI runs in Ollama, also on your Mac.
 - The only network connection Veu ever makes is the one-time model download from Hugging Face.
 - Veu keeps a small log of timings (`~/Library/Logs/Veu.log`), never what you said.
@@ -90,9 +93,11 @@ Handy test modes (no microphone needed):
 
 ```bash
 .build/release/Veu --transcribe some-recording.wav     # speech to text
+.build/release/Veu --lecture long-recording.wav           # lecture mode: 5-minute pieces, timestamps
 .build/release/Veu --clean "um so I I think we should go"
 .build/release/Veu --ai qwen3.5:2b casual "hey are you coming tonight"
 .build/release/Veu --command qwen3.5:2b "make it shorter" "some selected text"
+defaults write local.veu.app testHooks -bool true    # developers only: allow the test links below
 open -g "veu://transcribe?file=/full/path/to.wav"     # full path, pastes where the cursor is
 ```
 
