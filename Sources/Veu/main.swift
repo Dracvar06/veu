@@ -337,12 +337,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func stopRecording() -> [Float] {
         previewTimer?.invalidate()
         previewTimer = nil
+        warmTimer?.invalidate()
+        warmTimer = nil
         whisper.stopPreview()
         SpeakerMute.restore()
         return recorder.stop()
     }
 
     private var previewTimer: Timer?
+    private var warmTimer: Timer?
     /// Decided by the first previews so later ones don't detect the language every time.
     private var previewLanguage: String?
 
@@ -402,6 +405,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Load the AI model while you speak (it leaves memory right after it answers).
         if !prefs.aiModel.isEmpty, action == .command || prefs.style(for: targetApp, title: targetTitle) != .exact {
             Ollama.warm(prefs.aiModel)
+            // Long dictations: keep it loaded until you stop (each warm-up lasts 30 s).
+            let model = prefs.aiModel
+            warmTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in Ollama.warm(model) }
         }
         idleUnload?.cancel()
         loadModelIfNeeded()  // if it was resting, it loads while you speak
