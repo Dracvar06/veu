@@ -18,9 +18,9 @@ enum WritingStyle: String, Codable, CaseIterable, Identifiable {
 
     var explanation: String {
         switch self {
-        case .casual: return L("Like a chat message: light punctuation, no full stop at the end.")
-        case .proper: return L("Full sentences and proper punctuation, for email and documents.")
-        case .tidy: return L("Fixes punctuation, ums and false starts; keeps your words.")
+        case .casual: return L("Everything Tidy does, written like a chat message: lighter punctuation and no full stop at the end.")
+        case .proper: return L("Everything Tidy does, with full sentences and proper punctuation, for email and documents.")
+        case .tidy: return L("Removes ums, false starts and repeated words, tries to fix misheard words, and fixes punctuation. Keeps your words.")
         case .exact: return L("Exactly what you said, no AI. Best for code and Terminal.")
         }
     }
@@ -32,6 +32,23 @@ struct WordEntry: Codable, Identifiable, Equatable {
     var word: String
     /// Comma-separated wrong spellings, e.g. "Clàudia, Cloud".
     var heardAs: String = ""
+    /// Replace even when Whisper was sure of what it heard. Off: only when it was unsure, so
+    /// a real "Clàudia" (said clearly) isn't changed into "Claude".
+    var always = false
+
+    init(word: String, heardAs: String = "", always: Bool = false) {
+        self.word = word
+        self.heardAs = heardAs
+        self.always = always
+    }
+
+    init(from decoder: Decoder) throws {  // older words.json files have no "always"
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        word = try c.decode(String.self, forKey: .word)
+        heardAs = try c.decodeIfPresent(String.self, forKey: .heardAs) ?? ""
+        always = try c.decodeIfPresent(Bool.self, forKey: .always) ?? false
+    }
 
     var variants: [String] {
         heardAs.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -87,6 +104,8 @@ final class Prefs: ObservableObject {
     /// Emails: greeting and sign-off on their own lines.
     @Published var letterLayout: Bool { didSet { d.set(letterLayout, forKey: "letterLayout") } }
     @Published var words: [WordEntry] { didSet { saveWords() } }
+    /// Suggest adding a word when you correct one in a dictation.
+    @Published var learnCorrections: Bool { didSet { d.set(learnCorrections, forKey: "learnCorrections") } }
 
     // Look and feel
     @Published var sounds: Bool { didSet { d.set(sounds, forKey: "sounds") } }
@@ -175,6 +194,7 @@ final class Prefs: ObservableObject {
         lectureFolder = d.string(forKey: "lectureFolder") ?? Self.defaultLectureFolder
         keepLectureAudio = d.object(forKey: "keepLectureAudio") as? Bool ?? true
         words = Self.loadWords()
+        learnCorrections = d.object(forKey: "learnCorrections") as? Bool ?? true
         keepHistory = d.object(forKey: "keepHistory") as? Bool ?? true
         if let data = try? Data(contentsOf: Self.historyURL),
            let saved = try? JSONDecoder().decode([HistoryItem].self, from: data) { history = saved }
@@ -205,17 +225,73 @@ final class Prefs: ObservableObject {
         words.map(\.word).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
+    /// What we know about how sure Whisper was when fixing spellings.
+    enum FixMode {
+        /// Nothing known (lectures, tests): every fix.
+        case all
+        /// "Only when unsure" fixes are applied where Whisper's confidence was below `unsure`.
+        case confidence([Whisper.WordConfidence])
+        /// Second pass (after the AI): only the "always" fixes, the others were decided already.
+        case alwaysOnly
+    }
+    static let unsure: Float = 0.9
+
     /// Replaces known wrong spellings ("Clàudia" -> "Claude"), whole words only, any case.
-    func applyFixes(_ text: String) -> String {
+    func applyFixes(_ text: String, _ mode: FixMode = .all, entries: [WordEntry]? = nil) -> String {
         var out = text
-        for entry in words where !entry.word.isEmpty {
+        for entry in entries ?? words where !entry.word.isEmpty {
             for variant in entry.variants {
                 let pattern = #"(?i)(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: variant) + #"(?![\p{L}\p{N}])"#
-                out = out.replacingOccurrences(of: pattern, with: NSRegularExpression.escapedTemplate(for: entry.word),
-                                               options: .regularExpression)
+                guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+                var sure: [Bool] = []  // per occurrence, in order: was Whisper sure of it?
+                switch mode {
+                case .all: break
+                case .alwaysOnly: if !entry.always { continue }
+                case .confidence(let heard): if !entry.always { sure = Self.sureness(of: variant, in: heard) }
+                }
+                let ns = out as NSString
+                var result = ""
+                var last = 0
+                for (k, m) in regex.matches(in: out, range: NSRange(location: 0, length: ns.length)).enumerated() {
+                    result += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+                    let keep = !sure.isEmpty && (k < sure.count ? sure[k] : sure.allSatisfy { $0 })
+                    result += keep ? ns.substring(with: m.range) : entry.word
+                    last = m.range.location + m.range.length
+                }
+                result += ns.substring(from: last)
+                out = result
             }
         }
         return out
+    }
+
+    /// For each time `variant` appears in what Whisper heard: true if it was sure of it.
+    private static func sureness(of variant: String, in heard: [Whisper.WordConfidence]) -> [Bool] {
+        let norm = { (s: String) in s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let target = variant.split(separator: " ").map { norm(String($0)) }
+        guard !target.isEmpty, heard.count >= target.count else { return [] }
+        var out: [Bool] = []
+        var i = 0
+        while i + target.count <= heard.count {
+            let piece = heard[i..<(i + target.count)]
+            if piece.map({ norm($0.word) }) == target {
+                out.append(piece.allSatisfy { $0.p >= unsure })
+                i += target.count
+            } else {
+                i += 1
+            }
+        }
+        return out
+    }
+
+    /// Adds a fix learned from your correction ("only when unsure").
+    func learn(word: String, heardAs: String) {
+        if let i = words.firstIndex(where: { $0.word == word }) {
+            let list = words[i].variants + [heardAs]
+            words[i].heardAs = list.joined(separator: ", ")
+        } else {
+            words.append(WordEntry(word: word, heardAs: heardAs))
+        }
     }
 
     func resetAll() {

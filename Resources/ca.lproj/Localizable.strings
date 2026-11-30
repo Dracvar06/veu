@@ -66,9 +66,6 @@
 "Proper" = "Formal";
 "Tidy" = "Polit";
 "Exact" = "Exacte";
-"Like a chat message: light punctuation, no full stop at the end." = "Com un missatge de xat: puntuació lleugera i sense punt final.";
-"Full sentences and proper punctuation, for email and documents." = "Frases completes i puntuació correcta, per a correus i documents.";
-"Fixes punctuation, ums and false starts; keeps your words." = "Arregla la puntuació, els «eh» i els mal començaments; manté les teves paraules.";
 "Exactly what you said, no AI. Best for code and Terminal." = "Exactament el que has dit, sense IA. Ideal per a codi i el Terminal.";
 "In the notch (pill on other screens)" = "Al notch (càpsula a les altres pantalles)";
 "Always a pill under the menu bar" = "Sempre una càpsula sota la barra de menús";
@@ -203,3 +200,16 @@
 "Advanced" = "Avançat";
 "Keep echo cancellation ready all the time (about 70 MB)" = "Mantén la cancel·lació d'eco sempre a punt (uns 70 MB)";
 "Off: Veu sets it up only when something starts playing and frees it 20 s after the sound stops. That saves the memory, but the sound may cut out for a moment just after a video starts." = "Desactivat: Veu la prepara només quan comença a sonar alguna cosa i l'allibera 20 s després que s'aturi el so. Així estalvies memòria, però el so es pot tallar un moment just després que comenci un vídeo.";
+
+"Everything Tidy does, written like a chat message: lighter punctuation and no full stop at the end." = "Tot el que fa Polit, escrit com un missatge de xat: puntuació més lleugera i sense punt final.";
+"Everything Tidy does, with full sentences and proper punctuation, for email and documents." = "Tot el que fa Polit, amb frases completes i puntuació correcta, per a correus i documents.";
+"Removes ums, false starts and repeated words, tries to fix misheard words, and fixes punctuation. Keeps your words." = "Treu els «eh», els mals començaments i les paraules repetides, intenta arreglar paraules mal sentides i arregla la puntuació. Manté les teves paraules.";
+"Added “%@” to your words" = "He afegit «%@» a les teves paraules";
+"Always" = "Sempre";
+"Replace even when Whisper was sure of what it heard" = "Substitueix-la encara que Whisper estigués segur del que ha sentit";
+"A \"sometimes written as\" spelling is only swapped when Whisper wasn't sure what it heard, so if you really say \"Clàudia\", it stays Clàudia. Tick Always to swap it every time." = "Una escriptura de «a vegades escrit com» només se substitueix quan Whisper no estava segur del que ha sentit, així que si de debò dius «Clàudia», es queda Clàudia. Marca Sempre perquè se substitueixi cada vegada.";
+"When you correct a word right after dictating, offer to add it here" = "Quan corregeixis una paraula just després de dictar, proposa'm afegir-la aquí";
+
+"“%@” for “%@”?" = "«%@» per «%@»?";
+"Add to words" = "Afegeix-la";
+"Add it to your words" = "Afegeix-la a les teves paraules";

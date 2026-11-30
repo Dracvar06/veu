@@ -146,6 +146,25 @@ enum Paster {
         return title as? String
     }
 
+    /// The focused text box, unless it's a password field.
+    static func focusedTextElement() -> AXUIElement? {
+        guard let el = focusedElement() else { return nil }
+        var role: CFTypeRef?
+        var subrole: CFTypeRef?
+        AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &role)
+        AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &subrole)
+        if (subrole as? String) == (kAXSecureTextFieldSubrole as String) { return nil }
+        let textRoles = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+        return textRoles.contains(role as? String ?? "") ? el : nil
+    }
+
+    /// The text in a box.
+    static func value(of element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
     private static func focusedElement() -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
         var focused: CFTypeRef?

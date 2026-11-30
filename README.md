@@ -24,7 +24,8 @@ Everything runs on your Mac. No account, no subscription, nothing sent anywhere.
 - **Lives in the notch.** Like boringNotch, Veu grows out of the MacBook notch while it works, then disappears. On screens without a notch it's a small pill. When it isn't working it has no windows at all, so nothing shows up in Mission Control.
 - **A style per app.** Casual in WhatsApp, Telegram and Messages; proper sentences in Mail, Pages and Gmail or Outlook in a browser; exactly what you said in Terminal and code editors. You can change any of them.
 - **Line breaks by voice.** Say "new line" or "new paragraph" ("nova línia", "punt i a part", "nueva línea", "punto y aparte"). In emails, the greeting ("Estimada Esther,", "Dear John,") and the sign-off ("Salutacions, Eloi") go on their own lines by themselves.
-- **Your words, spelled your way.** Add names and words ("Claude", "Raspberry Pi", your friends' names) and the wrong spellings Whisper sometimes uses, and Veu fixes them every time.
+- **Learns from your corrections.** If you fix a name in what Veu just typed ("Clàudia" → "Claude"), the notch offers to add it to your words. It only offers name-like fixes (capitals, acronyms, similar spelling), never grammar changes, and never adds anything by itself.
+- **Your words, spelled your way.** Add names and words ("Claude", "Raspberry Pi", your friends' names) and the wrong spellings Whisper sometimes uses, and Veu fixes them, but only when Whisper wasn't sure what it heard, so if you really say "Clàudia" it stays Clàudia (tick *Always* to swap a spelling every time).
 - **Speaks your languages.** Whisper understands about 100 languages. In auto mode Veu chooses only between the languages *you* tick, so it never mistakes your Catalan for Spanish.
 - **Never loses what you said.** If no text box takes the text (say you were on the desktop), it waits in the notch with a **Copy** button until you copy it (or close it with ✕ or Esc). Your clipboard is always put back as it was.
 - **Recent.** Your last 10 dictations are in the menu-bar icon › Recent; click one to copy it. Kept only on your Mac, and you can turn it off.
@@ -44,7 +45,7 @@ Everything can be changed in **Settings** (menu-bar icon › Settings…, or <kb
 | Keys | The key combination for each action (with a warning if two clash) |
 | Languages | One fixed language, or which languages auto-detect chooses between |
 | Writing | Remove "um/uh", automatic spaces, email line layout, the default style, a style for each app |
-| Words | Your word list and their wrong spellings |
+| Words | Your word list, their wrong spellings, *Always* or only-when-unsure, learning from corrections on/off |
 | Lectures | Where transcripts are saved (any folder, e.g. inside your notes app), keep the audio or not |
 | AI | Which local model tidies text and powers command mode (or off) |
 
@@ -110,6 +111,8 @@ open -n -W ~/Applications/Veu.app --args --echo-test /tmp/echo.txt   # with a vi
 .build/release/Veu --lecture long-recording.wav           # lecture mode: 5-minute pieces, timestamps
 .build/release/Veu --clean "um so I I think we should go"
 .build/release/Veu --clean "Dear John, new line thanks. Best, Eloi" --email   # line breaks
+.build/release/Veu --correction "Estimada Clàudia" "Estimada Claude"   # would Veu offer to learn a word?
+.build/release/Veu --confidence some-recording.wav --fix "Claude=Clàudia"  # how sure Whisper was of each word
 tools/check-strings.sh                                    # every text has a Catalan translation
 .build/release/Veu --ai qwen3.5:2b casual "hey are you coming tonight"
 .build/release/Veu --command qwen3.5:2b "make it shorter" "some selected text"

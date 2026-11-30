@@ -473,16 +473,21 @@ struct WordsPane: View {
                 Text("Word").font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(width: 180, alignment: .leading)
                 Text("Sometimes written as (comma-separated)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
+                Text("Always").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
             ForEach($prefs.words) { $entry in
                 HStack {
                     TextField("e.g. Claude", text: $entry.word).frame(width: 180)
                     TextField("e.g. Clàudia, Cloud", text: $entry.heardAs)
+                    Toggle("Always", isOn: $entry.always).labelsHidden().toggleStyle(.checkbox)
+                        .help(L("Replace even when Whisper was sure of what it heard"))
                     Button { prefs.words.removeAll { $0.id == entry.id } } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless)
                 }
             }
             Button { prefs.words.append(WordEntry(word: "")) } label: { Label("Add word", systemImage: "plus") }
+            Hint(text: L("A \"sometimes written as\" spelling is only swapped when Whisper wasn't sure what it heard, so if you really say \"Clàudia\", it stays Clàudia. Tick Always to swap it every time."))
+            Toggle("When you correct a word right after dictating, offer to add it here", isOn: $prefs.learnCorrections)
             Hint(text: L("Every word here is also shown to Whisper before it listens, which helps it spell names right (Claude, Raspberry Pi, your friends' names). The \"sometimes written as\" spellings are then swapped for your word, whole words only."))
         }
     }

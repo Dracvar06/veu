@@ -5,7 +5,10 @@ import SwiftUI
 /// (like boringNotch); elsewhere it's a small glass pill under the menu bar.
 /// It exists only while Veu is busy, and is marked so Mission Control ignores it.
 final class Indicator {
-    enum State: Equatable { case listening, handsFree, command, writing, message(String), result(String), lecture, saved(String) }
+    enum State: Equatable { case listening, handsFree, command, writing, message(String), result(String), lecture, saved(String)
+        /// "Add this word?" after you corrected a dictation: word, how it was written.
+        case suggest(String, String)
+    }
 
     let model = IndicatorModel()
     private var panel: NSPanel?
@@ -29,6 +32,20 @@ final class Indicator {
         get { model.onDismiss }
         set { model.onDismiss = newValue }
     }
+    var onAddWord: () -> Void {
+        get { model.onAddWord }
+        set { model.onAddWord = newValue }
+    }
+
+    /// Offers to add a word you corrected. Goes away by itself after 20 s.
+    func suggest(word: String, heardAs: String) {
+        show(.suggest(word, heardAs))
+        let work = DispatchWorkItem { [weak self] in
+            if case .suggest = self?.model.state { self?.hide() }
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+    }
     /// "Lecture saved" with a Copy button. Stays until you copy or close it (✕ or Esc).
     func saved(_ name: String) { show(.saved(name)) }
 
@@ -39,7 +56,7 @@ final class Indicator {
     var isShowingCard: Bool {
         guard panel?.isVisible == true else { return false }
         switch model.state {
-        case .result, .saved: return true
+        case .result, .saved, .suggest: return true
         default: return false
         }
     }
@@ -65,7 +82,7 @@ final class Indicator {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.state = state }
         // Buttons are clickable only while the hands-free controls are showing.
         switch state {
-        case .handsFree, .result, .lecture, .saved: panel.ignoresMouseEvents = false
+        case .handsFree, .result, .lecture, .saved, .suggest: panel.ignoresMouseEvents = false
         default: panel.ignoresMouseEvents = true
         }
         if state != .lecture { model.hover = false; model.lectureNote = nil }
@@ -178,6 +195,7 @@ final class IndicatorModel: ObservableObject {
     var onStop: () -> Void = {}
     var onCopy: () -> Void = {}
     var onDismiss: () -> Void = {}
+    var onAddWord: () -> Void = {}
     /// What Whisper has heard so far (rough; the final text is written when you stop).
     @Published var live = ""
     /// Lectures keep the notch small; hovering shows Pause and Stop.
@@ -253,7 +271,7 @@ struct IndicatorView: View {
 
     private var showsSecondRow: Bool {
         switch model.state {
-        case .handsFree, .message, .result, .saved: return true
+        case .handsFree, .message, .result, .saved, .suggest: return true
         case .lecture: return model.hover || model.lectureNote != nil
         default: return false
         }
@@ -307,6 +325,8 @@ struct IndicatorView: View {
         case .writing:
             Image(systemName: "text.cursor").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
                 .symbolEffect(.pulse)
+        case .suggest:
+            Image(systemName: "character.book.closed").font(.system(size: 13, weight: .semibold)).foregroundStyle(Brand.gold)
         case .result:
             Image(systemName: "text.quote").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
         case .message:
@@ -353,6 +373,18 @@ struct IndicatorView: View {
                     .lineLimit(1).truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 CopyButton(title: L("Copy text")) { model.onCopy() }
+                CloseButton { model.onDismiss() }
+            }
+            .padding(.leading, 22).padding(.trailing, 12)
+        case .suggest(let word, let heardAs):
+            HStack(spacing: 10) {
+                Text(Lf("“%@” for “%@”?", word, heardAs))
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(L("Add it to your words"))
+                CopyButton(title: L("Add to words"), symbol: "character.book.closed") { model.onAddWord() }
                 CloseButton { model.onDismiss() }
             }
             .padding(.leading, 22).padding(.trailing, 12)
@@ -403,6 +435,9 @@ struct IndicatorView: View {
             if case .saved = model.state {
                 HStack { CopyButton(title: L("Copy text")) { model.onCopy() }; CloseButton { model.onDismiss() } }
             }
+            if case .suggest = model.state {
+                HStack { CopyButton(title: L("Add to words"), symbol: "character.book.closed") { model.onAddWord() }; CloseButton { model.onDismiss() } }
+            }
             if model.state == .handsFree || model.state == .lecture {
                 HStack(spacing: 8) {
                     ControlButton(symbol: model.paused ? "play.fill" : "pause.fill", help: model.paused ? L("Resume") : L("Pause"),
@@ -430,6 +465,7 @@ struct IndicatorView: View {
         case .command: return L("Command")
         case .writing: return L("Writing…")
         case .message(let text), .result(let text), .saved(let text): return text
+        case .suggest(let word, let heardAs): return Lf("“%@” for “%@”?", word, heardAs)
         }
     }
 
@@ -449,7 +485,7 @@ struct IndicatorView: View {
 
     private var isMoving: Bool {
         switch model.state {
-        case .message, .result, .saved: return false
+        case .message, .result, .saved, .suggest: return false
         default: break
         }
         return !model.paused
@@ -458,7 +494,7 @@ struct IndicatorView: View {
     private var barColor: Color {
         switch model.state {
         case .command: return Brand.gold
-        case .message, .result, .saved: return .white.opacity(0.45)
+        case .message, .result, .saved, .suggest: return .white.opacity(0.45)
         default: return model.paused ? .white.opacity(0.45) : Brand.red
         }
     }
@@ -474,7 +510,7 @@ struct IndicatorView: View {
             return max(4, 18 * base * (0.38 + 0.62 * model.level) * wobble)
         case .writing:
             return max(3.5, 18 * base * (0.4 + 0.6 * (1 + sin(t * 5 - Double(i) * 0.9)) / 2))
-        case .message, .result, .saved:
+        case .message, .result, .saved, .suggest:
             return 18 * base * 0.35
         }
     }

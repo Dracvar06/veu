@@ -76,8 +76,12 @@ final class Whisper {
             self.setAbort(false)
             let start = Date()
             let result = self.run(samples: samples, language: language, candidates: candidates, prompt: prompt)
+            let words = self.lastRunWords
             Log.write("transcribed \(samples.count / 16) ms of audio in \(Int(Date().timeIntervalSince(start) * 1000)) ms, lang=\(result.1), chars=\(result.0.count)")
-            DispatchQueue.main.async { done(result.0, result.1) }
+            DispatchQueue.main.async {
+                self.lastWords = words
+                done(result.0, result.1)
+            }
         }
     }
 
@@ -142,6 +146,12 @@ final class Whisper {
         Log.write("language probs \(summary.joined(separator: " ")) -> \(best)")
         return best
     }
+
+    struct WordConfidence { var word: String; var p: Float }
+    /// Set on `queue` by each real transcription.
+    private var lastRunWords: [WordConfidence] = []
+    /// The words of the last finished transcription with how sure Whisper was (0...1). Main thread.
+    private(set) var lastWords: [WordConfidence] = []
 
     /// A piece of a long recording, with times in seconds from the start of `samples`.
     struct Segment { let start: Double; let end: Double; let text: String }
@@ -210,7 +220,23 @@ final class Whisper {
             return ([], language)
         }
         var segments: [Segment] = []
+        var words: [WordConfidence] = []
+        let eot = whisper_token_eot(context)
         for i in 0..<whisper_full_n_segments(context) {
+            // How sure Whisper was of each word (its least sure piece), for "only when unsure" fixes.
+            for k in 0..<whisper_full_n_tokens(context, i) {
+                guard whisper_full_get_token_id(context, i, k) < eot,
+                      let piece = whisper_full_get_token_text(context, i, k).map({ String(cString: $0) }) else { continue }
+                // Punctuation ("." after a word) doesn't count towards how sure it was.
+                let isPunctuation = piece.trimmingCharacters(in: .whitespaces).allSatisfy { $0.isPunctuation }
+                let p = isPunctuation ? 1 : whisper_full_get_token_p(context, i, k)
+                if piece.hasPrefix(" ") || words.isEmpty {
+                    words.append(WordConfidence(word: piece, p: p))
+                } else {
+                    words[words.count - 1].word += piece
+                    words[words.count - 1].p = min(words[words.count - 1].p, p)
+                }
+            }
             if let text = whisper_full_get_segment_text(context, i) {
                 // Whisper times are in hundredths of a second.
                 segments.append(Segment(start: Double(whisper_full_get_segment_t0(context, i)) / 100,
@@ -219,6 +245,7 @@ final class Whisper {
             }
         }
         let usedLanguage = whisper_lang_str(whisper_full_lang_id(context)).map { String(cString: $0) } ?? language
+        if !preview { lastRunWords = words.map { WordConfidence(word: $0.word.trimmingCharacters(in: .whitespaces), p: $0.p) } }
         return (segments, usedLanguage)
     }
 }

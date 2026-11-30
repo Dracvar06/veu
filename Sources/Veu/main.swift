@@ -31,6 +31,7 @@ if let out = arg(after: "--render-notch") {
         model.state = args.contains("--saved") ? .saved("Lecture 2026-11-30 10-05")
             : args.contains("--result")
             ? .result("Moltes felicitats, Claude. Ha funcionat perfectament i ara ho provem al Finder.")
+            : args.contains("--suggest") ? .suggest("Claude", "Clàudia")
             : args.contains("--listening") ? .listening : .handsFree
         if args.contains("--live") {
             model.live = "Estimada Esther, t'envio aquest correu per avisar-te sobre els propers esdeveniments de l'Escola Pia de Granollers, i sobretot de la festa que es prepararà per"
@@ -160,6 +161,38 @@ if let path = arg(after: "--transcribe") {
     }
 }
 
+// `Veu --confidence file.wav [--lang ca]`: each word with how sure Whisper was.
+if let path = arg(after: "--confidence") {
+    let whisper = Whisper()
+    runTest { done in
+        whisper.load(path: Settings.modelURL.path) { _ in
+            let samples = (try? AudioRecorder.readFile(URL(fileURLWithPath: path))) ?? []
+            whisper.transcribe(samples: samples + [Float](repeating: 0, count: 8000), language: arg(after: "--lang") ?? "auto",
+                               candidates: Prefs.shared.autoLanguages, prompt: Prefs.shared.whisperPrompt) { text, _ in
+                print(text.trimmingCharacters(in: .whitespaces))
+                print(whisper.lastWords.map { String(format: "%@ %.2f", $0.word, $0.p) }.joined(separator: " | "))
+                if let rule = arg(after: "--fix"), let eq = rule.firstIndex(of: "=") {  // "Claude=Clàudia" (not saved)
+                    let entry = WordEntry(word: String(rule[..<eq]), heardAs: String(rule[rule.index(after: eq)...]))
+                    print("with the fix: " + Prefs.shared.applyFixes(text.trimmingCharacters(in: .whitespaces),
+                                                                      .confidence(whisper.lastWords), entries: [entry]))
+                }
+                whisper.unload(wait: true)
+                done()
+            }
+        }
+    }
+}
+
+// `Veu --correction "typed" "corrected"`: would Veu offer to add a word?
+if let typed = arg(after: "--correction"), let corrected = arg(after: typed) {
+    if let (word, heardAs) = CorrectionWatcher.suggestion(typed: typed, corrected: corrected) {
+        print("offer: add \"\(word)\" for \"\(heardAs)\"")
+    } else {
+        print("no offer")
+    }
+    exit(0)
+}
+
 // `Veu --preview file.wav`: what the live text would show every 0.6 s while that audio is spoken.
 if let path = arg(after: "--preview") {
     let whisper = Whisper()
@@ -252,6 +285,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if self?.lecture != nil { self?.stopLecture() } else { self?.finish() }
         }
         indicator.onDismiss = { [weak self] in self?.indicator.hide() }
+        corrections.onSuggestion = { [weak self] word, heardAs in
+            guard let self, self.session == .idle, self.lecture == nil, !self.indicator.isShowingCard else { return }
+            self.suggestedWord = (word, heardAs)
+            self.indicator.suggest(word: word, heardAs: heardAs)
+        }
+        indicator.onAddWord = { [weak self] in
+            guard let self, let (word, heardAs) = self.suggestedWord else { return }
+            self.prefs.learn(word: word, heardAs: heardAs)
+            self.suggestedWord = nil
+            self.indicator.flash(Lf("Added “%@” to your words", word), seconds: 1.2)
+        }
         indicator.onCopy = { [weak self] in
             guard let self else { return }
             Paster.copy(self.cardText)
@@ -429,6 +473,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var previewTimer: Timer?
     private var warmTimer: Timer?
+    /// Learns from your corrections right after a dictation.
+    private let corrections = CorrectionWatcher()
+    private var suggestedWord: (String, String)?
     /// "Keep playing": echo cancellation has taken over, so the speakers are on again.
     private var echoOn = false
     private var speakerSub: AnyCancellable?
@@ -488,6 +535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         session = .recording(action)
         startedAt = Date()
+        corrections.stop()
         targetApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         targetTitle = Paster.frontWindowTitle()
         selection = nil
@@ -678,14 +726,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func runDictation(_ samples: [Float], style: WritingStyle) {
         transcribe(samples) { [weak self] raw in
             guard let self else { return }
-            var basic = self.prefs.applyFixes(TextCleaner.clean(raw, removeFillers: self.prefs.removeFillers && style != .exact))
+            var basic = self.prefs.applyFixes(TextCleaner.clean(raw, removeFillers: self.prefs.removeFillers && style != .exact),
+                                              .confidence(self.whisper.lastWords))
             if style != .exact { basic = TextCleaner.applyBreakWords(basic) }  // "nova línia", "punt i a part"
             let model = self.prefs.aiModel
             if !model.isEmpty, style != .exact, basic.split(separator: " ").count >= 3 {
                 Ollama.clean(basic, style: style, model: model) { ai in
                     // The AI may add paragraphs, but must not lose the line breaks you asked for.
                     let breaks = { (s: String) in s.filter { $0 == "\n" }.count }
-                    self.deliver(breaks(ai) >= breaks(basic) ? self.prefs.applyFixes(ai) : basic, style: style)
+                    self.deliver(breaks(ai) >= breaks(basic) ? self.prefs.applyFixes(ai, .alwaysOnly) : basic, style: style)
                 }
             } else {
                 self.deliver(basic, style: style)
@@ -705,6 +754,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastText = final
         prefs.addHistory(final)
         Paster.paste(final, smartSpace: smartSpace ?? prefs.smartSpace) { [weak self] landed in
+            if landed, style != .exact { self?.corrections.watch(pasted: final) }  // learn from your fixes
             // No text box took it (e.g. you were on the desktop): show it with a Copy button.
             if !landed {
                 self?.cardText = final
