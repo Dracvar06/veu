@@ -94,9 +94,9 @@ final class Prefs: ObservableObject {
     @Published var language: String { didSet { d.set(language, forKey: "language") } }
     /// The languages "auto" may choose between.
     @Published var autoLanguages: [String] { didSet { d.set(autoLanguages, forKey: "autoLanguages") } }
-    /// The language you speak most: it counts `mainLanguageBoost` times as much when Whisper hesitates ("" = none).
-    @Published var mainLanguage: String { didSet { d.set(mainLanguage, forKey: "mainLanguage") } }
-    @Published var mainLanguageBoost: Double { didSet { d.set(mainLanguageBoost, forKey: "mainLanguageBoost") } }
+    /// How much more each language counts when Whisper hesitates (language code -> 1.5, 2, 3...).
+    /// Missing = 1. Helps languages Whisper under-hears, like Catalan next to Spanish.
+    @Published var languageBoosts: [String: Double] { didSet { d.set(languageBoosts, forKey: "languageBoosts") } }
 
     // Writing
     @Published var aiModel: String { didSet { d.set(aiModel, forKey: "aiModel") } }
@@ -185,8 +185,15 @@ final class Prefs: ObservableObject {
         shortcuts = Dictionary(uniqueKeysWithValues: Action.allCases.map { a in (a, savedKeys[a.rawValue] ?? a.defaultCombo) })
         language = d.string(forKey: "language") ?? "auto"
         autoLanguages = d.stringArray(forKey: "autoLanguages") ?? Self.defaultAutoLanguages()
-        mainLanguage = d.string(forKey: "mainLanguage") ?? ""
-        mainLanguageBoost = d.object(forKey: "mainLanguageBoost") as? Double ?? 3
+        if let saved = d.dictionary(forKey: "languageBoosts") as? [String: Double] {
+            languageBoosts = saved
+        } else if let main = d.string(forKey: "mainLanguage"), !main.isEmpty {  // 0.8.2–0.8.3: one main language
+            let migrated = [main: d.object(forKey: "mainLanguageBoost") as? Double ?? 3]
+            d.set(migrated, forKey: "languageBoosts")  // Whisper reads it from here
+            languageBoosts = migrated
+        } else {
+            languageBoosts = [:]
+        }
         aiModel = d.string(forKey: "aiModel") ?? ""
         askModel = d.string(forKey: "askModel") ?? Ollama.askRecommended
         styles = Self.load("styles") ?? Self.builtInStyles
@@ -306,7 +313,7 @@ final class Prefs: ObservableObject {
     }
 
     func resetAll() {
-        for key in ["shortcuts", "language", "autoLanguages", "mainLanguage", "mainLanguageBoost", "aiModel", "styles", "defaultStyle", "removeFillers",
+        for key in ["shortcuts", "language", "autoLanguages", "languageBoosts", "mainLanguage", "mainLanguageBoost", "aiModel", "styles", "defaultStyle", "removeFillers",
                     "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "echoAlwaysReady", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
                     "keepLectureAudio", "lectureContinueMinutes", "askModel"] {
             d.removeObject(forKey: key)
@@ -317,8 +324,7 @@ final class Prefs: ObservableObject {
         shortcuts = Dictionary(uniqueKeysWithValues: Action.allCases.map { ($0, $0.defaultCombo) })
         language = "auto"
         autoLanguages = Self.defaultAutoLanguages()
-        mainLanguage = ""
-        mainLanguageBoost = 3
+        languageBoosts = [:]
         aiModel = ""
         askModel = Ollama.askRecommended
         styles = Self.builtInStyles

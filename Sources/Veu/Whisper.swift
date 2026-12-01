@@ -139,16 +139,16 @@ final class Whisper {
         var probs = [Float](repeating: 0, count: Int(whisper_lang_max_id()) + 1)
         guard whisper_lang_auto_detect(context, 0, threads, &probs) >= 0 else { return "en" }
         let valid = candidates.filter { whisper_lang_id($0) >= 0 }
-        // Your main language counts more (default 3×, Settings › Languages), so it wins when Whisper
-        // hesitates (Catalan 0.27 against Spanish 0.67), but not when it's sure of another one.
-        // In Eloi's 131 logged detections, 3× fixed the Catalan/Spanish mix-ups and turned nothing
-        // else into Catalan; 5× did once.
-        let main = UserDefaults.standard.string(forKey: "mainLanguage") ?? ""
-        let boost = Float(UserDefaults.standard.object(forKey: "mainLanguageBoost") as? Double ?? 3)
-        func score(_ code: String) -> Float { probs[Int(whisper_lang_id(code))] * (code == main ? boost : 1) }
+        // Languages you boost count more (Settings › Languages), so they win when Whisper hesitates
+        // (Catalan 0.27 against Spanish 0.67), but not when it's sure of another one. In Eloi's 131
+        // logged detections, Catalan 3× fixed the Catalan/Spanish mix-ups and turned nothing else
+        // into Catalan; 5× did once.
+        let boosts = (UserDefaults.standard.dictionary(forKey: "languageBoosts") as? [String: Double]) ?? [:]
+        func boost(_ code: String) -> Float { Float(boosts[code] ?? 1) }
+        func score(_ code: String) -> Float { probs[Int(whisper_lang_id(code))] * boost(code) }
         let best = valid.max { score($0) < score($1) } ?? "en"
         let summary = valid.map { "\($0)=\(String(format: "%.2f", probs[Int(whisper_lang_id($0))]))" }
-        let boosted = valid.contains(main) ? " (\(main) ×\(String(format: "%g", boost)))" : ""
+        let boosted = valid.filter { boost($0) != 1 }.map { " \($0)×\(String(format: "%g", boost($0)))" }.joined()
         Log.write("language probs \(summary.joined(separator: " "))\(boosted) -> \(best)")
         return best
     }

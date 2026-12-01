@@ -236,13 +236,13 @@
 "Same as above" = "El mateix que a dalt";
 "Veu" = "Veu";
 
-/* Main language */
-"Main language" = "Llengua principal";
-"None" = "Cap";
-"How much more it counts" = "Quant més compta";
-"A little (1.5×)" = "Una mica (1,5×)";
 "Twice (2×)" = "El doble (2×)";
-"Three times (3×, recommended)" = "El triple (3×, recomanat)";
 "Five times (5×)" = "Cinc vegades (5×)";
 "Ten times (10×)" = "Deu vegades (10×)";
-"Your main language counts more when Veu isn't sure which one you're speaking, so short or quick sentences in it are recognised sooner. When Veu is sure you're speaking another language, that one still wins. Too much, and your other languages start being written in the main one." = "La llengua principal compta més quan Veu no està segur de quina parles, i així les frases curtes o ràpides en aquesta llengua es reconeixen abans. Quan Veu està segur que parles una altra llengua, guanya aquella. Si en poses massa, les altres llengües s'escriuran en la principal.";
+
+/* Language boosts */
+"Give a language a boost" = "Dona més pes a una llengua";
+"A boosted language counts more when Veu isn't sure which one you're speaking, so short or quick sentences in it are recognised sooner. Useful for languages Whisper hears less well (it often takes Catalan for Spanish). When Veu is sure you're speaking another language, that one still wins. Too much, and your other languages start being written in the boosted one." = "Una llengua amb més pes compta més quan Veu no està segur de quina parles, i així les frases curtes o ràpides en aquesta llengua es reconeixen abans. Va bé per a llengües que Whisper entén pitjor (sovint pren el català per castellà). Quan Veu està segur que parles una altra llengua, guanya aquella. Si en poses massa, les altres llengües s'escriuran en la que té més pes.";
+"Normal" = "Normal";
+"A little more (1.5×)" = "Una mica més (1,5×)";
+"Three times (3×)" = "El triple (3×)";

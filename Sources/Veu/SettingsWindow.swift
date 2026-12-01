@@ -365,22 +365,6 @@ struct LanguagesPane: View {
             Card {
                 Text("Detect between these").font(.headline)
                 Hint(text: L("Tick only languages you actually speak. Fewer choices means fewer mistakes (Whisper alone often hears Catalan as Spanish)."))
-                Picker("Main language", selection: $prefs.mainLanguage) {
-                    Text("None").tag("")
-                    ForEach(Languages.all.filter { prefs.autoLanguages.contains($0.code) }, id: \.code) { Text($0.name).tag($0.code) }
-                }
-                .frame(maxWidth: 320)
-                if !prefs.mainLanguage.isEmpty {
-                    Picker("How much more it counts", selection: $prefs.mainLanguageBoost) {
-                        Text("A little (1.5×)").tag(1.5)
-                        Text("Twice (2×)").tag(2.0)
-                        Text("Three times (3×, recommended)").tag(3.0)
-                        Text("Five times (5×)").tag(5.0)
-                        Text("Ten times (10×)").tag(10.0)
-                    }
-                    .frame(maxWidth: 420)
-                }
-                Hint(text: L("Your main language counts more when Veu isn't sure which one you're speaking, so short or quick sentences in it are recognised sooner. When Veu is sure you're speaking another language, that one still wins. Too much, and your other languages start being written in the main one."))
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 8) {
                     ForEach(Languages.all, id: \.code) { lang in
                         Toggle(lang.name, isOn: Binding(
@@ -389,6 +373,25 @@ struct LanguagesPane: View {
                                 if on { prefs.autoLanguages.append(lang.code) }
                                 else if prefs.autoLanguages.count > 1 { prefs.autoLanguages.removeAll { $0 == lang.code } }
                             }))
+                    }
+                }
+            }
+            if prefs.autoLanguages.count > 1 {
+                Card {
+                    Text("Give a language a boost").font(.headline)
+                    Hint(text: L("A boosted language counts more when Veu isn't sure which one you're speaking, so short or quick sentences in it are recognised sooner. Useful for languages Whisper hears less well (it often takes Catalan for Spanish). When Veu is sure you're speaking another language, that one still wins. Too much, and your other languages start being written in the boosted one."))
+                    ForEach(Languages.all.filter { prefs.autoLanguages.contains($0.code) }, id: \.code) { lang in
+                        Picker(lang.name, selection: Binding(
+                            get: { prefs.languageBoosts[lang.code] ?? 1 },
+                            set: { value in prefs.languageBoosts[lang.code] = value == 1 ? nil : value })) {
+                            Text("Normal").tag(1.0)
+                            Text("A little more (1.5×)").tag(1.5)
+                            Text("Twice (2×)").tag(2.0)
+                            Text("Three times (3×)").tag(3.0)
+                            Text("Five times (5×)").tag(5.0)
+                            Text("Ten times (10×)").tag(10.0)
+                        }
+                        .frame(maxWidth: 360)
                     }
                 }
             }
