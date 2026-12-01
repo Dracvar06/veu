@@ -21,6 +21,9 @@ enum Ollama {
 
     struct Model: Identifiable { let name: String; let sizeGB: Double; var id: String { name } }
 
+    /// The bigger model for Ask Veu (questions, translations). Loaded only while you use it.
+    static let askRecommended = "gpt-oss:20b"
+
     /// The small model we tested and recommend (see README for the comparison).
     static let recommended = "qwen3.5:2b"
     static var recommendedSize: String { L("3.1 GB download; uses about 3.6 GB only while you speak and for about a second after") }
@@ -141,6 +144,39 @@ enum Ollama {
         }
     }
 
+    // MARK: Ask Veu
+
+    /// Answers a spoken question, or does a request on the selected text, with a bigger model.
+    /// The model stays loaded 2 minutes after answering (so follow-up questions are quick), then
+    /// leaves memory by itself.
+    static func ask(_ question: String, selection: String?, model: String, done: @escaping (String?) -> Void) {
+        let system = """
+            You are Veu, a helpful assistant on the user's Mac. You run offline: no internet, and no \
+            access to the user's apps, calendar, messages or files. Answer in the language the user \
+            speaks (Catalan, Spanish or English) unless they ask for another one. Be short: a few \
+            sentences unless they ask for more. Plain text only: no Markdown, no tables, no headings. \
+            If you're not sure about a fact, say so instead of guessing. If they ask you to do something \
+            on the Mac (set a timer, send a message, open an app), say you can't and that Siri can.
+            """
+        var user = "Request: \(question)"
+        if let selection {
+            user = "Selected text:\n<text>\n\(selection)\n</text>\n\nRequest about it: \(question)"
+            if let target = translationTarget(in: question) {
+                user += "\n(Translate the whole selected text into \(target). Reply with only the translation.)"
+            }
+        } else if let target = translationTarget(in: question) {
+            user += "\n(Answer with only the translation into \(target).)"
+        }
+        if translationTarget(in: question) == nil, let spoken = languageName(of: question) {
+            user += "\n(Answer in \(spoken).)"
+        }
+        chat(model: model, messages: [["role": "system", "content": system], ["role": "user", "content": user]],
+             label: "ask", timeout: 120, keepAlive: "2m", think: model.lowercased().contains("gpt-oss") ? "low" : nil,
+             numCtx: 8192) { reply in
+            done(reply?.isEmpty == false ? reply : nil)
+        }
+    }
+
     // MARK: Which language
 
     private static let languageNames: [(name: String, words: [String])] = [
@@ -182,7 +218,8 @@ enum Ollama {
     // MARK: Plumbing
 
     private static func chat(model: String, messages: [[String: String]], label: String,
-                             timeout: TimeInterval = 15, done: @escaping (String?) -> Void) {
+                             timeout: TimeInterval = 15, keepAlive: String = keepAlive, think: String? = nil,
+                             numCtx: Int = 2048, done: @escaping (String?) -> Void) {
         var req = URLRequest(url: base.appendingPathComponent("api/chat"))
         req.httpMethod = "POST"
         req.timeoutInterval = timeout
@@ -191,12 +228,16 @@ enum Ollama {
             "model": model,
             "stream": false,
             "keep_alive": keepAlive,
-            "options": ["temperature": 0, "num_ctx": 2048],
+            "options": ["temperature": 0, "num_ctx": numCtx],
             "messages": messages,
         ]
         // Only some models understand "think"; others reject the request if it's sent.
         let lower = model.lowercased()
-        if lower.contains("qwen") || lower.contains("deepseek") || lower.contains("gpt-oss") { body["think"] = false }
+        if let think {
+            body["think"] = think
+        } else if lower.contains("qwen") || lower.contains("deepseek") || lower.contains("gpt-oss") {
+            body["think"] = false
+        }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let start = Date()
         URLSession.shared.dataTask(with: req) { data, _, _ in

@@ -16,6 +16,7 @@ Everything runs on your Mac. No account, no subscription, nothing sent anywhere.
 - **Doesn't write down your videos.** While you dictate, the Mac's own speakers are muted, so a video or song playing isn't transcribed too; sound comes back the moment you stop. Or choose **Keep playing** (experimental): Apple's echo cancellation, the one FaceTime uses, takes the video's sound out of what the microphone hears, and the video never stops. Veu keeps the canceller ready (about 70 MB, mic off) so it takes over at once, and sets it up only while nothing is playing, because setting it up makes macOS restart every app's sound for a split second. Headphones are never touched (their sound doesn't reach the mic).
 - **Hands-free.** Press <kbd>Fn</kbd> + <kbd>Shift</kbd> once to start and once to stop. Pause and Stop buttons appear in the notch.
 - **Command mode.** Select some text, hold <kbd>Fn</kbd> + <kbd>Option</kbd> and say what to do: "make it shorter", "make this more formal", "translate to English". With nothing selected, it writes what you ask for.
+- **Ask Veu.** Hold <kbd>Fn</kbd> + <kbd>Command</kbd> and ask a question ("quina diferència hi ha entre un condensador i una resistència?"), or select text and say what to do with it ("tradueix-ho al català"). The answer appears in the notch with *Copy* (and *Replace* if you had text selected). It uses a bigger local model (recommended: `gpt-oss:20b`, about 13 GB) that Veu loads only when you ask and that leaves memory 2 minutes after the last answer. Offline: no internet, so it can't know today's news, and it can be wrong about facts. It can't set alarms or send messages (that's still Siri).
 - **Lecture mode.** Record a whole class from the menu-bar icon. Veu transcribes it in five-minute pieces *while* it records, so a timestamped Markdown transcript (and, if you want, a small audio file) is ready seconds after you stop. Nothing is uploaded, unlike cloud note-takers. Built so a class is never lost:
   - closing the lid pauses the lecture (what was said so far is transcribed first); when you open it, Veu asks *Resume* or *Stop & save* instead of recording somewhere else by itself,
   - the audio is saved to disk as it's recorded, in a format that survives even a crash, and an unfinished lecture is finished from it the next time Veu opens,
@@ -48,7 +49,7 @@ Everything can be changed in **Settings** (menu-bar icon › Settings…, or <kb
 | Writing | Remove "um/uh", automatic spaces, email line layout, the default style, a style for each app |
 | Words | Your word list, their wrong spellings, *Always* or only-when-unsure, learning from corrections on/off |
 | Lectures | Where transcripts are saved (any folder, e.g. inside your notes app), keep the audio or not, continue the last lecture if you start again soon |
-| AI | Which local model tidies text and powers command mode (or off) |
+| AI | Which local model tidies text and powers command mode (or off), and the bigger one for Ask Veu |
 
 <p align="center"><img src="docs/settings-setup.png" width="420" alt="Setup tab"> <img src="docs/settings-keys.png" width="420" alt="Keys tab"></p>
 
@@ -111,6 +112,8 @@ Handy test modes (no microphone needed):
 open -n -W ~/Applications/Veu.app --args --echo-test /tmp/echo.txt   # with a video playing: normal vs echo-cancelled
 .build/release/Veu --lecture long-recording.wav           # lecture mode: 5-minute pieces, timestamps
 .build/release/Veu --join previous.md part.md             # add a lecture part to another (changes the files!)
+.build/release/Veu --ask "question" ["selected text"]      # what Ask Veu answers (needs Ollama)
+.build/release/Veu --edit "instruction" "text"             # what Fn+Option does with selected text
 .build/release/Veu --clean "um so I I think we should go"
 .build/release/Veu --clean "Dear John, new line thanks. Best, Eloi" --email   # line breaks
 .build/release/Veu --correction "Estimada Clàudia" "Estimada Claude"   # would Veu offer to learn a word?

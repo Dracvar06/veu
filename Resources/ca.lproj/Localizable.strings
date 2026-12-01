@@ -224,3 +224,14 @@
 "Continuing adds the new part to the end of the last lecture (text and audio), with a note where recording stopped." = "Continuar afegeix la part nova al final de l'última classe (text i àudio), amb una nota on es va aturar la gravació.";
 "Not recorded from %@ to %@." = "No gravat de %@ a %@.";
 "Continuing %@" = "Continuant %@";
+
+/* Ask Veu */
+"Ask Veu (%@) answers questions and translates. A bigger model answers much better but needs more memory: Veu loads it only when you ask, and it frees the memory 2 minutes after the last answer. Recommended: %@." = "Pregunta a Veu (%@) respon preguntes i tradueix. Un model més gran respon molt millor però necessita més memòria: Veu el carrega només quan preguntes, i allibera la memòria 2 minuts després de l'última resposta. Recomanat: %@.";
+"Ask Veu (hold)" = "Pregunta a Veu (mantén)";
+"Ask Veu needs an AI model (Settings › AI)" = "Pregunta a Veu necessita un model d'IA (Configuració › IA)";
+"Ask Veu: hold %@ and ask a question, or select text and say what to do with it." = "Pregunta a Veu: mantén %@ i fes una pregunta, o selecciona text i digues què n'has de fer.";
+"Hold the keys and ask a question, or select text and say what to do with it (\"tradueix-ho al català\"). The answer appears in the notch. Uses the bigger model in Settings › AI." = "Mantén les tecles i fes una pregunta, o selecciona text i digues què cal fer-ne (\"tradueix-ho al català\"). La resposta apareix al notch. Fa servir el model més gran de Configuració › IA.";
+"Model for Ask Veu" = "Model per a Pregunta a Veu";
+"Replace" = "Substitueix";
+"Same as above" = "El mateix que a dalt";
+"Veu" = "Veu";

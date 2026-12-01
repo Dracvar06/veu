@@ -22,6 +22,23 @@ func runTest(_ body: (@escaping () -> Void) -> Void) -> Never {
 
 // `Veu --render-notch out.png`: draws the notch view offscreen (for checking the design
 // and for the README) without touching the screen.
+// `Veu --ask "question" ["selected text"]`: what Ask Veu answers (needs Ollama).
+if let question = arg(after: "--ask") {
+    let selected = arg(after: question)
+    let app = UserDefaults(suiteName: "local.veu.app")
+    let model = app?.string(forKey: "askModel") ?? Ollama.askRecommended
+    let done = DispatchSemaphore(value: 0)
+    let start = Date()
+    DispatchQueue.main.async {
+        Ollama.ask(question, selection: selected, model: model.isEmpty ? (app?.string(forKey: "aiModel") ?? "") : model) { answer in
+            print("\(Int(Date().timeIntervalSince(start) * 1000)) ms | \(answer ?? "(no answer)")")
+            done.signal()
+        }
+    }
+    DispatchQueue.global().async { done.wait(); exit(0) }
+    RunLoop.main.run()
+}
+
 // `Veu --edit "instruction" "text"`: what Fn+Option does with selected text (needs Ollama).
 if let instruction = arg(after: "--edit"), let text = arg(after: instruction) {
     print("translate to:", Ollama.translationTarget(in: instruction) ?? "-", "| text is:", Ollama.languageName(of: text) ?? "?")
@@ -105,6 +122,7 @@ if let out = arg(after: "--render-notch") {
         model.state = args.contains("--saved") ? .saved("Lecture 2026-11-30 10-05")
             : args.contains("--result")
             ? .result("Moltes felicitats, Claude. Ha funcionat perfectament i ara ho provem al Finder.")
+            : args.contains("--answer") ? .answer("Un condensador emmagatzema càrrega elèctrica entre dues plaques separades per un aïllant; la seva capacitat depèn de l'àrea de les plaques i de la distància entre elles. Una resistència, en canvi, s'oposa al pas del corrent i converteix l'energia elèctrica en calor (llei d'Ohm: V = IR). En un circuit, el condensador guarda energia i la torna, mentre que la resistència només la dissipa.", canReplace: true)
             : args.contains("--suggest") ? .suggest("Claude", "Clàudia")
             : args.contains("--listening") ? .listening : .handsFree
         if args.contains("--live") {
@@ -113,12 +131,19 @@ if let out = arg(after: "--render-notch") {
         let size = model.panelSize
         let view = IndicatorView(model: model).frame(width: size.width, height: size.height)
             .background(Color(white: 0.16))
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
-           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-            try? png.write(to: URL(fileURLWithPath: out))
-            print("wrote \(out)")
+        // A real (offscreen) window, not ImageRenderer: that one leaves scroll views empty.
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: out))
+                print("wrote \(out)")
+            }
         }
     }
     exit(0)
@@ -447,6 +472,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Paster.copy(self.cardText)
             self.indicator.flash(L("Copied"), seconds: 0.9)
         }
+        indicator.onReplace = { [weak self] in
+            guard let self else { return }
+            self.indicator.hide()
+            Paster.paste(self.cardText, smartSpace: false)  // replaces the text that's still selected
+        }
         hotkey.onPress = { [weak self] in self?.pressed($0) }
         hotkey.onRelease = { [weak self] in self?.released($0) }
         hotkey.onCancel = { [weak self] in self?.cancelled(escape: $0) }
@@ -550,7 +580,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if session == .recording(.handsFree) { finish() } else { start(.handsFree) }
         case .lecture:
             if lecture != nil { stopLecture() } else { startLecture() }
-        case .dictate, .command:
+        case .dictate, .command, .ask:
             start(action)
         }
     }
@@ -668,6 +698,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             indicator.flash(L("Command mode needs an AI model (Settings › AI)"), seconds: 2.4)
             return
         }
+        if action == .ask, askModel.isEmpty {
+            indicator.flash(L("Ask Veu needs an AI model (Settings › AI)"), seconds: 2.4)
+            return
+        }
         // Something playing on the speakers? Keep it playing and cancel it, or mute it.
         let speakers = prefs.speakerMode != .off && SpeakerMute.outputIsSpeaker
         let keepPlaying = speakers && prefs.speakerMode == .keepPlaying && SpeakerMute.somethingIsPlaying()
@@ -685,9 +719,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         targetApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         targetTitle = Paster.frontWindowTitle()
         selection = nil
-        if action == .command { Paster.selectedText { [weak self] in self?.selection = $0 } }
+        if action == .command || action == .ask { Paster.selectedText { [weak self] in self?.selection = $0 } }
         // Load the AI model while you speak (it leaves memory right after it answers).
-        if !prefs.aiModel.isEmpty, action == .command || prefs.style(for: targetApp, title: targetTitle) != .exact {
+        if action == .ask {
+            Ollama.warm(askModel)  // the big one takes a few seconds to load: start now
+        } else if !prefs.aiModel.isEmpty, action == .command || prefs.style(for: targetApp, title: targetTitle) != .exact {
             Ollama.warm(prefs.aiModel)
             // Long dictations: keep it loaded until you stop (each warm-up lasts 30 s).
             let model = prefs.aiModel
@@ -697,7 +733,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         loadModelIfNeeded()  // if it was resting, it loads while you speak
         play("Tink")
         statusItem.button?.image = MenuIcon.image(recording: true)
-        indicator.show(action == .command ? .command : action == .handsFree ? .handsFree : .listening)
+        indicator.show(action == .command || action == .ask ? .command : action == .handsFree ? .handsFree : .listening)
         if prefs.livePreview { startLivePreview() }
         if speakers, prefs.speakerMode == .mute {
             // After the start sound has played.
@@ -750,6 +786,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         indicator.show(.writing)
         if action == .command {
             runCommand(samples)
+        } else if action == .ask {
+            runAsk(samples)
         } else {
             runDictation(samples, style: prefs.style(for: targetApp, title: targetTitle))
         }
@@ -947,6 +985,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Command mode: your spoken instruction is applied to the selected text (or writes new text).
+    /// The model Ask Veu uses: the bigger one from Settings, or the small one if none is set.
+    private var askModel: String { prefs.askModel.isEmpty ? prefs.aiModel : prefs.askModel }
+
+    /// Ask Veu: a spoken question (or a request about the selected text), answered in the notch.
+    private func runAsk(_ samples: [Float]) {
+        transcribe(samples) { [weak self] raw in
+            guard let self else { return }
+            let question = TextCleaner.clean(raw)
+            guard !question.isEmpty else {
+                self.session = .idle
+                return self.indicator.flash(L("Didn't catch that"))
+            }
+            let selection = self.selection
+            Ollama.ask(question, selection: selection, model: self.askModel) { answer in
+                self.session = .idle
+                self.scheduleIdleUnload()
+                guard let answer else { return self.indicator.flash(L("The AI model didn't answer"), seconds: 2) }
+                self.cardText = answer
+                self.indicator.show(.answer(answer, canReplace: selection != nil))
+            }
+        }
+    }
+
     private func runCommand(_ samples: [Float]) {
         transcribe(samples) { [weak self] raw in
             guard let self else { return }

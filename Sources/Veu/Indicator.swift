@@ -8,6 +8,8 @@ final class Indicator {
     enum State: Equatable { case listening, handsFree, command, writing, message(String), result(String), lecture, saved(String)
         /// "Add this word?" after you corrected a dictation: word, how it was written.
         case suggest(String, String)
+        /// Ask Veu's answer; `canReplace` when you had text selected.
+        case answer(String, canReplace: Bool)
     }
 
     let model = IndicatorModel()
@@ -27,6 +29,10 @@ final class Indicator {
     var onCopy: () -> Void {
         get { model.onCopy }
         set { model.onCopy = newValue }
+    }
+    var onReplace: () -> Void {
+        get { model.onReplace }
+        set { model.onReplace = newValue }
     }
     var onDismiss: () -> Void {
         get { model.onDismiss }
@@ -56,7 +62,7 @@ final class Indicator {
     var isShowingCard: Bool {
         guard panel?.isVisible == true else { return false }
         switch model.state {
-        case .result, .saved, .suggest: return true
+        case .result, .saved, .suggest, .answer: return true
         default: return false
         }
     }
@@ -71,6 +77,7 @@ final class Indicator {
         }
         let panel = self.panel ?? makePanel()
         self.panel = panel
+        if !wasHidden, case .answer = state { layout(panel) }  // the answer card is bigger
         if wasHidden {
             layout(panel)
             model.open = false
@@ -84,7 +91,7 @@ final class Indicator {
         // Buttons are clickable only while controls are showing, and only on the black shape:
         // the rest of the window lets clicks through to the menu bar and apps underneath.
         switch state {
-        case .handsFree, .result, .lecture, .saved, .suggest: wantsClicks = true
+        case .handsFree, .result, .lecture, .saved, .suggest, .answer: wantsClicks = true
         default: wantsClicks = false
         }
         watchMouse()
@@ -244,6 +251,7 @@ final class IndicatorModel: ObservableObject {
     var onCopy: () -> Void = {}
     var onDismiss: () -> Void = {}
     var onAddWord: () -> Void = {}
+    var onReplace: () -> Void = {}
     /// What Whisper has heard so far (rough; the final text is written when you stop).
     @Published var live = ""
     /// Lectures keep the notch small; hovering shows Pause and Stop.
@@ -256,13 +264,21 @@ final class IndicatorModel: ObservableObject {
     static let side: CGFloat = 78       // width of each "ear" next to the notch
     static let controlsHeight: CGFloat = 44
     static let liveHeight: CGFloat = 46
+    static let answerHeight: CGFloat = 150
+    static let answerSide: CGFloat = 150  // wider "ears" so answers have room
+
+    var answerText: String? {
+        if case .answer(let text, _) = state { return text }
+        return nil
+    }
 
     var panelSize: CGSize {
+        let answer = answerText != nil
         if let notch {
-            return CGSize(width: notch.width + 2 * Self.side + 40,
-                          height: notch.height + Self.controlsHeight + Self.liveHeight + 20)
+            return CGSize(width: notch.width + 2 * (answer ? Self.answerSide : Self.side) + 40,
+                          height: notch.height + Self.controlsHeight + Self.liveHeight + (answer ? Self.answerHeight : 0) + 20)
         }
-        return CGSize(width: 270, height: 140)
+        return answer ? CGSize(width: 360, height: 140 + Self.answerHeight) : CGSize(width: 270, height: 140)
     }
 
     func elapsed(at date: Date) -> TimeInterval {
@@ -321,16 +337,17 @@ struct IndicatorView: View {
 
     private var showsSecondRow: Bool {
         switch model.state {
-        case .handsFree, .message, .result, .saved, .suggest: return true
+        case .handsFree, .message, .result, .saved, .suggest, .answer: return true
         case .lecture: return model.hover || model.lectureNote != nil
         default: return false
         }
     }
 
     private func notchBody(_ notch: CGSize) -> some View {
-        let side = IndicatorModel.side
+        let side = model.answerText != nil ? IndicatorModel.answerSide : IndicatorModel.side
         let width = model.open ? notch.width + 2 * side : notch.width
         let rows = (showsSecondRow ? IndicatorModel.controlsHeight : 0) + (model.showsLive ? IndicatorModel.liveHeight : 0)
+            + (model.answerText != nil ? IndicatorModel.answerHeight : 0)
         let height = model.open ? notch.height + rows : notch.height
         return VStack(spacing: 0) {
             ZStack(alignment: .top) {
@@ -347,6 +364,9 @@ struct IndicatorView: View {
                     .frame(width: notch.width + 2 * side, height: notch.height)
                     if model.showsLive {
                         liveText.frame(width: notch.width + 2 * side - 40, height: IndicatorModel.liveHeight)
+                    }
+                    if let answer = model.answerText {
+                        answerView(answer).frame(width: notch.width + 2 * side - 24, height: IndicatorModel.answerHeight)
                     }
                     if showsSecondRow { secondRow.frame(height: IndicatorModel.controlsHeight) }
                 }
@@ -382,6 +402,33 @@ struct IndicatorView: View {
             Image(systemName: "text.quote").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
         case .message:
             Image(systemName: "info.circle").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+        case .answer:
+            Image(systemName: "sparkles").font(.system(size: 13, weight: .semibold)).foregroundStyle(Brand.gold)
+        }
+    }
+
+    /// Ask Veu's answer: scrolls when it's long, and you can select part of it.
+    private func answerView(_ text: String) -> some View {
+        ScrollView {
+            Text(text)
+                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.92))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+        }
+        .scrollIndicators(.automatic)
+        .padding(.horizontal, 10)
+    }
+
+    private func answerButtons(canReplace: Bool) -> some View {
+        HStack(spacing: 10) {
+            Spacer()
+            if canReplace {
+                CopyButton(title: L("Replace"), symbol: "arrow.2.squarepath") { model.onReplace() }
+            }
+            CopyButton { model.onCopy() }
+            CloseButton { model.onDismiss() }
         }
     }
 
@@ -427,6 +474,8 @@ struct IndicatorView: View {
                 CloseButton { model.onDismiss() }
             }
             .padding(.leading, 22).padding(.trailing, 12)
+        case .answer(_, let canReplace):
+            answerButtons(canReplace: canReplace).padding(.horizontal, 12)
         case .suggest(let word, let heardAs):
             HStack(spacing: 10) {
                 Text(Lf("“%@” for “%@”?", word, heardAs))
@@ -486,6 +535,10 @@ struct IndicatorView: View {
             if case .saved = model.state {
                 HStack { CopyButton(title: L("Copy text")) { model.onCopy() }; CloseButton { model.onDismiss() } }
             }
+            if case .answer(let text, let canReplace) = model.state {
+                answerView(text).frame(width: 320, height: IndicatorModel.answerHeight - 20)
+                answerButtons(canReplace: canReplace)
+            }
             if case .suggest = model.state {
                 HStack { CopyButton(title: L("Add to words"), symbol: "character.book.closed") { model.onAddWord() }; CloseButton { model.onDismiss() } }
             }
@@ -518,6 +571,7 @@ struct IndicatorView: View {
         case .writing: return L("Writing…")
         case .message(let text), .result(let text), .saved(let text): return text
         case .suggest(let word, let heardAs): return Lf("“%@” for “%@”?", word, heardAs)
+        case .answer: return L("Veu")
         }
     }
 
@@ -562,7 +616,7 @@ struct IndicatorView: View {
             return max(4, 18 * base * (0.38 + 0.62 * model.level) * wobble)
         case .writing:
             return max(3.5, 18 * base * (0.4 + 0.6 * (1 + sin(t * 5 - Double(i) * 0.9)) / 2))
-        case .message, .result, .saved, .suggest:
+        case .message, .result, .saved, .suggest, .answer:
             return 18 * base * 0.35
         }
     }

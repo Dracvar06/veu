@@ -520,10 +520,27 @@ struct AIPane: View {
                 }
             }
         }
+        if state.ollamaRunning {
+            Card {
+                Text("Model for Ask Veu").font(.headline)
+                Picker("", selection: $prefs.askModel) {
+                    Text("Same as above").tag("")
+                    ForEach(state.ollamaModels) { m in
+                        Text("\(m.name)  ·  \(String(format: "%.1f", m.sizeGB)) GB").tag(m.name)
+                    }
+                }
+                .pickerStyle(.radioGroup).labelsHidden()
+                Hint(text: Lf("Ask Veu (%@) answers questions and translates. A bigger model answers much better but needs more memory: Veu loads it only when you ask, and it frees the memory 2 minutes after the last answer. Recommended: %@.", prefs.shortcuts[.ask]?.title ?? "", Ollama.askRecommended))
+                if !state.ollamaModels.contains(where: { $0.name == Ollama.askRecommended }) {
+                    Text("To get it, run this in Terminal:  ollama pull \(Ollama.askRecommended)").font(.callout.monospaced()).textSelection(.enabled)
+                }
+            }
+        }
         Card {
             Text("What the AI does").font(.headline)
             Label("Tidies each dictation in the style you chose for that app (Writing tab).", systemImage: "text.badge.checkmark")
             Label("Command mode: select text, hold \(prefs.shortcuts[.command]?.title ?? "the command keys") and say what to change.", systemImage: "wand.and.stars")
+            Label("Ask Veu: hold \(prefs.shortcuts[.ask]?.title ?? "the Ask keys") and ask a question, or select text and say what to do with it.", systemImage: "sparkles")
             Hint(text: L("If the model takes too long or changes too much, Veu pastes what you said instead."))
         }
     }

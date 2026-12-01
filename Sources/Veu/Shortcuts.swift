@@ -55,9 +55,9 @@ struct KeyCombo: Codable, Hashable, Identifiable {
     ]
 }
 
-/// The three things you can do with the keyboard.
+/// The things you can do with the keyboard.
 enum Action: String, CaseIterable, Identifiable, Codable {
-    case dictate, handsFree, command, lecture
+    case dictate, handsFree, command, ask, lecture
     var id: String { rawValue }
 
     var title: String {
@@ -65,6 +65,7 @@ enum Action: String, CaseIterable, Identifiable, Codable {
         case .dictate: return L("Dictate (hold)")
         case .handsFree: return L("Hands-free (press to start, press to stop)")
         case .command: return L("Command mode (hold)")
+        case .ask: return L("Ask Veu (hold)")
         case .lecture: return L("Lecture (press to start, press to stop)")
         }
     }
@@ -77,6 +78,7 @@ enum Action: String, CaseIterable, Identifiable, Codable {
         case .dictate: return L("Hold the keys, speak, let go. The text appears where your cursor is.")
         case .handsFree: return L("Press once to start and once to stop. Pause and Stop buttons appear in the notch.")
         case .command: return L("Select text, hold the keys and say what to do (\"make it shorter\", \"tradueix-ho a l'anglès\"). With nothing selected, it writes what you ask for. Needs AI cleanup.")
+        case .ask: return L("Hold the keys and ask a question, or select text and say what to do with it (\"tradueix-ho al català\"). The answer appears in the notch. Uses the bigger model in Settings › AI.")
         case .lecture: return L("Records a whole class and saves a transcript with timestamps (Settings › Lectures). You can also start it from the menu-bar icon.")
         }
     }
@@ -86,6 +88,7 @@ enum Action: String, CaseIterable, Identifiable, Codable {
         case .dictate: return KeyCombo(fn: true, control: true)
         case .handsFree: return KeyCombo(fn: true, shift: true)
         case .command: return KeyCombo(fn: true, option: true)
+        case .ask: return KeyCombo(fn: true, command: true)
         case .lecture: return .off
         }
     }

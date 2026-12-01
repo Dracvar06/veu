@@ -97,6 +97,8 @@ final class Prefs: ObservableObject {
 
     // Writing
     @Published var aiModel: String { didSet { d.set(aiModel, forKey: "aiModel") } }
+    /// The bigger model for Ask Veu ("" = use the small one).
+    @Published var askModel: String { didSet { d.set(askModel, forKey: "askModel") } }
     @Published var styles: [String: WritingStyle] { didSet { save(styles, "styles") } }
     @Published var defaultStyle: WritingStyle { didSet { d.set(defaultStyle.rawValue, forKey: "defaultStyle") } }
     @Published var removeFillers: Bool { didSet { d.set(removeFillers, forKey: "removeFillers") } }
@@ -181,6 +183,7 @@ final class Prefs: ObservableObject {
         language = d.string(forKey: "language") ?? "auto"
         autoLanguages = d.stringArray(forKey: "autoLanguages") ?? Self.defaultAutoLanguages()
         aiModel = d.string(forKey: "aiModel") ?? ""
+        askModel = d.string(forKey: "askModel") ?? Ollama.askRecommended
         styles = Self.load("styles") ?? Self.builtInStyles
         defaultStyle = WritingStyle(rawValue: d.string(forKey: "defaultStyle") ?? "") ?? .tidy
         removeFillers = d.object(forKey: "removeFillers") as? Bool ?? true
@@ -300,7 +303,7 @@ final class Prefs: ObservableObject {
     func resetAll() {
         for key in ["shortcuts", "language", "autoLanguages", "aiModel", "styles", "defaultStyle", "removeFillers",
                     "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "echoAlwaysReady", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
-                    "keepLectureAudio", "lectureContinueMinutes"] {
+                    "keepLectureAudio", "lectureContinueMinutes", "askModel"] {
             d.removeObject(forKey: key)
         }
         lectureFolder = Self.defaultLectureFolder
@@ -310,6 +313,7 @@ final class Prefs: ObservableObject {
         language = "auto"
         autoLanguages = Self.defaultAutoLanguages()
         aiModel = ""
+        askModel = Ollama.askRecommended
         styles = Self.builtInStyles
         defaultStyle = .tidy
         removeFillers = true
