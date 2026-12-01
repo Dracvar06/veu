@@ -235,3 +235,8 @@
 "Replace" = "Substitueix";
 "Same as above" = "El mateix que a dalt";
 "Veu" = "Veu";
+
+/* Main language */
+"Main language" = "Llengua principal";
+"None" = "Cap";
+"The language you speak most counts three times as much when Veu isn't sure, so short or quick sentences in it are recognised sooner. When Veu is sure you're speaking another language, that one still wins." = "La llengua que més parles compta el triple quan Veu no n'està segur, i així les frases curtes o ràpides en aquesta llengua es reconeixen abans. Quan Veu està segur que parles una altra llengua, guanya aquella.";

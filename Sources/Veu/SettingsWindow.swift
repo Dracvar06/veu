@@ -365,6 +365,12 @@ struct LanguagesPane: View {
             Card {
                 Text("Detect between these").font(.headline)
                 Hint(text: L("Tick only languages you actually speak. Fewer choices means fewer mistakes (Whisper alone often hears Catalan as Spanish)."))
+                Picker("Main language", selection: $prefs.mainLanguage) {
+                    Text("None").tag("")
+                    ForEach(Languages.all.filter { prefs.autoLanguages.contains($0.code) }, id: \.code) { Text($0.name).tag($0.code) }
+                }
+                .frame(maxWidth: 320)
+                Hint(text: L("The language you speak most counts three times as much when Veu isn't sure, so short or quick sentences in it are recognised sooner. When Veu is sure you're speaking another language, that one still wins."))
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 8) {
                     ForEach(Languages.all, id: \.code) { lang in
                         Toggle(lang.name, isOn: Binding(

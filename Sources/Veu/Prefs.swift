@@ -94,6 +94,8 @@ final class Prefs: ObservableObject {
     @Published var language: String { didSet { d.set(language, forKey: "language") } }
     /// The languages "auto" may choose between.
     @Published var autoLanguages: [String] { didSet { d.set(autoLanguages, forKey: "autoLanguages") } }
+    /// The language you speak most: it counts 3× when Whisper hesitates ("" = none).
+    @Published var mainLanguage: String { didSet { d.set(mainLanguage, forKey: "mainLanguage") } }
 
     // Writing
     @Published var aiModel: String { didSet { d.set(aiModel, forKey: "aiModel") } }
@@ -182,6 +184,7 @@ final class Prefs: ObservableObject {
         shortcuts = Dictionary(uniqueKeysWithValues: Action.allCases.map { a in (a, savedKeys[a.rawValue] ?? a.defaultCombo) })
         language = d.string(forKey: "language") ?? "auto"
         autoLanguages = d.stringArray(forKey: "autoLanguages") ?? Self.defaultAutoLanguages()
+        mainLanguage = d.string(forKey: "mainLanguage") ?? ""
         aiModel = d.string(forKey: "aiModel") ?? ""
         askModel = d.string(forKey: "askModel") ?? Ollama.askRecommended
         styles = Self.load("styles") ?? Self.builtInStyles
@@ -301,7 +304,7 @@ final class Prefs: ObservableObject {
     }
 
     func resetAll() {
-        for key in ["shortcuts", "language", "autoLanguages", "aiModel", "styles", "defaultStyle", "removeFillers",
+        for key in ["shortcuts", "language", "autoLanguages", "mainLanguage", "aiModel", "styles", "defaultStyle", "removeFillers",
                     "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "echoAlwaysReady", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
                     "keepLectureAudio", "lectureContinueMinutes", "askModel"] {
             d.removeObject(forKey: key)
@@ -312,6 +315,7 @@ final class Prefs: ObservableObject {
         shortcuts = Dictionary(uniqueKeysWithValues: Action.allCases.map { ($0, $0.defaultCombo) })
         language = "auto"
         autoLanguages = Self.defaultAutoLanguages()
+        mainLanguage = ""
         aiModel = ""
         askModel = Ollama.askRecommended
         styles = Self.builtInStyles
