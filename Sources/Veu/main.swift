@@ -22,6 +22,21 @@ func runTest(_ body: (@escaping () -> Void) -> Void) -> Never {
 
 // `Veu --render-notch out.png`: draws the notch view offscreen (for checking the design
 // and for the README) without touching the screen.
+// `Veu --edit "instruction" "text"`: what Fn+Option does with selected text (needs Ollama).
+if let instruction = arg(after: "--edit"), let text = arg(after: instruction) {
+    print("translate to:", Ollama.translationTarget(in: instruction) ?? "-", "| text is:", Ollama.languageName(of: text) ?? "?")
+    let done = DispatchSemaphore(value: 0)
+    DispatchQueue.main.async {
+        let model = UserDefaults(suiteName: "local.veu.app")?.string(forKey: "aiModel") ?? Prefs.shared.aiModel
+        Ollama.command(instruction, selection: text, model: model) { result in
+            print(result ?? "(no answer)")
+            done.signal()
+        }
+    }
+    DispatchQueue.global().async { done.wait(); exit(0) }
+    RunLoop.main.run()
+}
+
 // `Veu --join previous.md part.md`: adds a lecture part to the end of another (files are changed!).
 if let previous = arg(after: "--join"), let part = arg(after: previous) {
     let done = DispatchSemaphore(value: 0)

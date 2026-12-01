@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 /// Optional AI help from a small local model in Ollama. Nothing leaves the Mac.
 enum Ollama {
@@ -110,12 +111,22 @@ enum Ollama {
         let system: String
         let user: String
         if let selection {
+            // Small models often ignore an instruction in Catalan ("tradueix-ho al català") or drift
+            // into another language, so the language is spelled out for them in English.
             system = """
-                You edit text. Apply the instruction to the text. The instruction may be in Catalan, \
-                Spanish or English. Keep the text's language unless the instruction asks to translate. \
-                Reply with only the changed text: no quotes, no explanation.
+                You edit text. You get a text and an instruction about it, which may be in Catalan, \
+                Spanish or English. Do exactly what the instruction says to the whole text. \
+                Reply with only the resulting text: no quotes, no explanation.
                 """
-            user = "Instruction: \(instruction)\n\nText:\n<text>\n\(selection)\n</text>"
+            let languageLine: String
+            if let target = translationTarget(in: instruction) {
+                languageLine = "\n(Translate the whole text into \(target).)"
+            } else if let current = languageName(of: selection) {
+                languageLine = "\n(The text is in \(current): keep it in \(current).)"
+            } else {
+                languageLine = ""
+            }
+            user = "Text:\n<text>\n\(selection)\n</text>\n\nInstruction: \(instruction)" + languageLine
         } else {
             system = """
                 You write text to be typed where the user's cursor is. Write what the instruction asks for, \
@@ -128,6 +139,44 @@ enum Ollama {
              label: "command", timeout: 30) { reply in
             done(reply?.isEmpty == false ? reply : nil)
         }
+    }
+
+    // MARK: Which language
+
+    private static let languageNames: [(name: String, words: [String])] = [
+        ("Catalan", ["catala", "catalan"]),
+        ("Spanish", ["castella", "castellano", "espanyol", "espanol", "spanish"]),
+        ("English", ["angles", "ingles", "english"]),
+        ("French", ["frances", "french", "francais"]),
+        ("German", ["alemany", "aleman", "german", "deutsch"]),
+        ("Italian", ["italia", "italiano", "italian"]),
+        ("Portuguese", ["portugues", "portuguese"]),
+    ]
+
+    /// The language an instruction asks to translate into ("tradueix-ho al català" -> "Catalan"), or nil.
+    /// It needs a translating word too, so "corregeix el català" is not a translation.
+    static func translationTarget(in instruction: String) -> String? {
+        let folded = instruction.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+        let words = folded.split { !$0.isLetter }.map(String.init)
+        let verbs = ["tradu", "translat", "passa", "pasa", "posa", "pon", "converteix", "convierte", "convert",
+                     "canvia", "cambia", "switch", "escriu", "escribe", "write"]
+        let asksToTranslate = words.contains { w in verbs.contains { w.hasPrefix($0) } }
+            || (words.count <= 3 && ["en", "in", "al", "a", "to", "into"].contains(words.first ?? ""))  // just "en anglès"
+        guard asksToTranslate else { return nil }
+        for (name, names) in languageNames where words.contains(where: { names.contains($0) }) { return name }
+        return nil
+    }
+
+    /// The language a text is written in, if macOS is fairly sure.
+    static func languageName(of text: String) -> String? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.languageConstraints = [.catalan, .spanish, .english, .french, .german, .italian, .portuguese]
+        recognizer.processString(text)
+        guard let (language, p) = recognizer.languageHypotheses(withMaximum: 1).first, p > 0.6 else { return nil }
+        let names: [NLLanguage: String] = [.catalan: "Catalan", .spanish: "Spanish", .english: "English",
+                                           .french: "French", .german: "German", .italian: "Italian",
+                                           .portuguese: "Portuguese"]
+        return names[language]
     }
 
     // MARK: Plumbing
