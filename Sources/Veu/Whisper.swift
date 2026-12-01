@@ -124,8 +124,6 @@ final class Whisper {
         }
     }
 
-    static let mainBoost: Float = 3
-
     private var threads: Int32 { Int32(max(1, min(8, ProcessInfo.processInfo.activeProcessorCount - 2))) }
 
     /// Must run on `queue`. Returns the most likely of `candidates`. Whisper on its own
@@ -141,15 +139,17 @@ final class Whisper {
         var probs = [Float](repeating: 0, count: Int(whisper_lang_max_id()) + 1)
         guard whisper_lang_auto_detect(context, 0, threads, &probs) >= 0 else { return "en" }
         let valid = candidates.filter { whisper_lang_id($0) >= 0 }
-        // Your main language counts 3×, so it wins when Whisper hesitates (Catalan 0.27 against
-        // Spanish 0.67), but not when it's sure of another one. In Eloi's 131 logged detections,
-        // 3× fixed the Catalan/Spanish mix-ups and turned nothing else into Catalan; 5× did once.
+        // Your main language counts more (default 3×, Settings › Languages), so it wins when Whisper
+        // hesitates (Catalan 0.27 against Spanish 0.67), but not when it's sure of another one.
+        // In Eloi's 131 logged detections, 3× fixed the Catalan/Spanish mix-ups and turned nothing
+        // else into Catalan; 5× did once.
         let main = UserDefaults.standard.string(forKey: "mainLanguage") ?? ""
-        func score(_ code: String) -> Float { probs[Int(whisper_lang_id(code))] * (code == main ? Self.mainBoost : 1) }
+        let boost = Float(UserDefaults.standard.object(forKey: "mainLanguageBoost") as? Double ?? 3)
+        func score(_ code: String) -> Float { probs[Int(whisper_lang_id(code))] * (code == main ? boost : 1) }
         let best = valid.max { score($0) < score($1) } ?? "en"
         let summary = valid.map { "\($0)=\(String(format: "%.2f", probs[Int(whisper_lang_id($0))]))" }
-        let boost = valid.contains(main) ? " (\(main) ×\(Int(Self.mainBoost)))" : ""
-        Log.write("language probs \(summary.joined(separator: " "))\(boost) -> \(best)")
+        let boosted = valid.contains(main) ? " (\(main) ×\(String(format: "%g", boost)))" : ""
+        Log.write("language probs \(summary.joined(separator: " "))\(boosted) -> \(best)")
         return best
     }
 

@@ -239,4 +239,10 @@
 /* Main language */
 "Main language" = "Llengua principal";
 "None" = "Cap";
-"The language you speak most counts three times as much when Veu isn't sure, so short or quick sentences in it are recognised sooner. When Veu is sure you're speaking another language, that one still wins." = "La llengua que més parles compta el triple quan Veu no n'està segur, i així les frases curtes o ràpides en aquesta llengua es reconeixen abans. Quan Veu està segur que parles una altra llengua, guanya aquella.";
+"How much more it counts" = "Quant més compta";
+"A little (1.5×)" = "Una mica (1,5×)";
+"Twice (2×)" = "El doble (2×)";
+"Three times (3×, recommended)" = "El triple (3×, recomanat)";
+"Five times (5×)" = "Cinc vegades (5×)";
+"Ten times (10×)" = "Deu vegades (10×)";
+"Your main language counts more when Veu isn't sure which one you're speaking, so short or quick sentences in it are recognised sooner. When Veu is sure you're speaking another language, that one still wins. Too much, and your other languages start being written in the main one." = "La llengua principal compta més quan Veu no està segur de quina parles, i així les frases curtes o ràpides en aquesta llengua es reconeixen abans. Quan Veu està segur que parles una altra llengua, guanya aquella. Si en poses massa, les altres llengües s'escriuran en la principal.";

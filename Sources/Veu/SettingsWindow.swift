@@ -370,7 +370,17 @@ struct LanguagesPane: View {
                     ForEach(Languages.all.filter { prefs.autoLanguages.contains($0.code) }, id: \.code) { Text($0.name).tag($0.code) }
                 }
                 .frame(maxWidth: 320)
-                Hint(text: L("The language you speak most counts three times as much when Veu isn't sure, so short or quick sentences in it are recognised sooner. When Veu is sure you're speaking another language, that one still wins."))
+                if !prefs.mainLanguage.isEmpty {
+                    Picker("How much more it counts", selection: $prefs.mainLanguageBoost) {
+                        Text("A little (1.5×)").tag(1.5)
+                        Text("Twice (2×)").tag(2.0)
+                        Text("Three times (3×, recommended)").tag(3.0)
+                        Text("Five times (5×)").tag(5.0)
+                        Text("Ten times (10×)").tag(10.0)
+                    }
+                    .frame(maxWidth: 420)
+                }
+                Hint(text: L("Your main language counts more when Veu isn't sure which one you're speaking, so short or quick sentences in it are recognised sooner. When Veu is sure you're speaking another language, that one still wins. Too much, and your other languages start being written in the main one."))
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 8) {
                     ForEach(Languages.all, id: \.code) { lang in
                         Toggle(lang.name, isOn: Binding(
