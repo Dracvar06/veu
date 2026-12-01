@@ -12,8 +12,10 @@ enum Paster {
         if let el = focusedElement() {
             var value: CFTypeRef?
             if AXUIElementCopyAttributeValue(el, kAXSelectedTextAttribute as CFString, &value) == .success,
-               let s = value as? String, !s.isEmpty {
-                done(s)
+               let s = value as? String {
+                // The app says what's selected, even when it's nothing: no ⌘C needed (some apps,
+                // like code editors, would copy the whole line).
+                done(s.isEmpty ? nil : s)
                 return
             }
         }
@@ -103,6 +105,9 @@ enum Paster {
     }
 
     /// Presses ⌘ + the given key.
+    /// Marks the keys Veu presses itself, so its own shortcut watcher ignores them.
+    static let ownEventMark: Int64 = 0x5645_5500  // "VEU"
+
     private static func press(key: CGKeyCode) {
         let src = CGEventSource(stateID: .privateState)
         guard let down = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: true),
@@ -110,6 +115,8 @@ enum Paster {
         else { return }
         down.flags = .maskCommand
         up.flags = .maskCommand
+        down.setIntegerValueField(.eventSourceUserData, value: ownEventMark)
+        up.setIntegerValueField(.eventSourceUserData, value: ownEventMark)
         down.post(tap: .cghidEventTap)
         usleep(8000)
         up.post(tap: .cghidEventTap)

@@ -38,6 +38,8 @@ final class Hotkey {
     }
 
     private func handle(type: CGEventType, event: CGEvent) {
+        // Veu's own ⌘C / ⌘V: not you pressing another key.
+        if event.getIntegerValueField(.eventSourceUserData) == Paster.ownEventMark { return }
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
