@@ -67,6 +67,12 @@ final class Indicator {
         }
     }
 
+    /// True while Ask Veu's card is open: asking now is a follow-up.
+    var isShowingAnswer: Bool {
+        guard panel?.isVisible == true, model.open, case .answer = model.state else { return false }
+        return true
+    }
+
     func show(_ state: State) {
         hideWork?.cancel()
         let wasHidden = panel?.isVisible != true
@@ -77,15 +83,20 @@ final class Indicator {
         }
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        if !wasHidden, case .answer = state { layout(panel) }  // the answer card is bigger
+        // The size depends on what's *about* to show. Growing an open window keeps its top centre.
+        let big = model.hasChat(in: state)
+        if !wasHidden, big, !isBig { layout(panel, big: true) }
         if wasHidden {
-            layout(panel)
+            layout(panel, big: big)
             model.open = false
             panel.orderFrontRegardless()
             FixedLayer.pin(panel)  // stays over the notch when you swipe between desktops
             DispatchQueue.main.async {
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { self.model.open = true }
             }
+        }
+        if !wasHidden, !model.open {  // it was just closing: open it again
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { model.open = true }
         }
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.state = state }
         // Buttons are clickable only while controls are showing, and only on the black shape:
@@ -207,22 +218,32 @@ final class Indicator {
         panel.becomesKeyOnlyIfNeeded = true
         // .stationary + .ignoresCycle keep it out of Mission Control and window lists.
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-        panel.contentView = ClickThroughHostingView(rootView: IndicatorView(model: model))
+        let host = ClickThroughHostingView(rootView: IndicatorView(model: model))
+        host.sizingOptions = []  // or SwiftUI resizes the window from its left edge, off centre
+        panel.contentView = host
         return panel
     }
 
     /// Picks the screen you're working on and sizes the panel around its notch (if it has one).
-    private func layout(_ panel: NSPanel) {
+    private var isBig = false
+
+    private func layout(_ panel: NSPanel, big: Bool) {
+        isBig = big
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens[0]
         let inset = screen.safeAreaInsets.top
         if Prefs.shared.placement == .automatic, inset > 0,
            let left = screen.auxiliaryTopLeftArea?.width, let right = screen.auxiliaryTopRightArea?.width {
-            model.notch = CGSize(width: screen.frame.width - left - right, height: inset)
+            // macOS rounds the notch's height down, and the menu bar can be taller still: a shape of just
+            // `inset` leaves a thin bright line. One point too many can't be seen (black on black).
+            let menuBar = screen.frame.maxY - screen.visibleFrame.maxY
+            let height = (menuBar > inset && menuBar < inset + 8 ? menuBar : inset) + 1
+            model.notch = CGSize(width: screen.frame.width - left - right, height: height)
         } else {
             model.notch = nil
         }
-        let size = model.panelSize
+        model.measureChat()
+        let size = model.panelSize(big: big)
         let y = model.notch != nil ? screen.frame.maxY - size.height : screen.visibleFrame.maxY - size.height - 4
         panel.setFrame(NSRect(x: screen.frame.midX - size.width / 2, y: y, width: size.width, height: size.height),
                        display: true)
@@ -264,21 +285,53 @@ final class IndicatorModel: ObservableObject {
     static let side: CGFloat = 78       // width of each "ear" next to the notch
     static let controlsHeight: CGFloat = 44
     static let liveHeight: CGFloat = 46
-    static let answerHeight: CGFloat = 150
+    static let chatMaxHeight: CGFloat = 260
     static let answerSide: CGFloat = 150  // wider "ears" so answers have room
 
-    var answerText: String? {
-        if case .answer(let text, _) = state { return text }
-        return nil
+    /// Where Ask Veu's answer came from, so it's always clear when something left the Mac.
+    @Published var answerSource = ""
+    /// The open Ask Veu conversation, and the question being answered right now.
+    @Published var turns: [AskTurn] = [] { didSet { measureChat() } }
+    @Published var pending: String? { didSet { measureChat() } }
+    /// Recording or answering a question (the card stays open during a follow-up).
+    @Published var asking = false
+    /// The keys for a follow-up, shown on the card.
+    var askKeys = ""
+    private(set) var chatHeight: CGFloat = 0
+
+    func hasChat(in state: Indicator.State) -> Bool {
+        switch state {
+        case .answer: return true
+        case .command, .writing: return asking && (!turns.isEmpty || pending != nil)
+        default: return false
+        }
+    }
+    var showsChat: Bool { hasChat(in: state) }
+
+    var chatWidth: CGFloat { notch.map { $0.width + 2 * Self.answerSide - 44 } ?? 320 }
+
+    /// The card is as tall as the conversation, up to a limit (then it scrolls).
+    func measureChat() {
+        func height(_ text: String, width: CGFloat) -> CGFloat {
+            let base = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+            let font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 12.5) } ?? base
+            return ceil(NSAttributedString(string: text, attributes: [.font: font])
+                .boundingRect(with: NSSize(width: width, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
+        }
+        var total: CGFloat = 12
+        for t in turns {
+            total += height(t.question, width: chatWidth - 64) + 10 + 8 + height(t.answer, width: chatWidth - 6) + 12
+        }
+        if let pending { total += height(pending, width: chatWidth - 64) + 10 + 12 }
+        chatHeight = min(Self.chatMaxHeight, total)
     }
 
-    var panelSize: CGSize {
-        let answer = answerText != nil
+    func panelSize(big: Bool) -> CGSize {
         if let notch {
-            return CGSize(width: notch.width + 2 * (answer ? Self.answerSide : Self.side) + 40,
-                          height: notch.height + Self.controlsHeight + Self.liveHeight + (answer ? Self.answerHeight : 0) + 20)
+            return CGSize(width: notch.width + 2 * (big ? Self.answerSide : Self.side) + 40,
+                          height: notch.height + Self.controlsHeight + Self.liveHeight + (big ? Self.chatMaxHeight : 0) + 20)
         }
-        return answer ? CGSize(width: 360, height: 140 + Self.answerHeight) : CGSize(width: 270, height: 140)
+        return big ? CGSize(width: 390, height: 160 + Self.chatMaxHeight) : CGSize(width: 270, height: 140)
     }
 
     func elapsed(at date: Date) -> TimeInterval {
@@ -311,6 +364,9 @@ final class IndicatorModel: ObservableObject {
 
     func reset() {
         live = ""
+        turns = []
+        pending = nil
+        asking = false
         level = 0
         paused = false
         state = .listening
@@ -344,14 +400,14 @@ struct IndicatorView: View {
     }
 
     private func notchBody(_ notch: CGSize) -> some View {
-        let side = model.answerText != nil ? IndicatorModel.answerSide : IndicatorModel.side
+        let side = model.showsChat ? IndicatorModel.answerSide : IndicatorModel.side
         let width = model.open ? notch.width + 2 * side : notch.width
         let rows = (showsSecondRow ? IndicatorModel.controlsHeight : 0) + (model.showsLive ? IndicatorModel.liveHeight : 0)
-            + (model.answerText != nil ? IndicatorModel.answerHeight : 0)
+            + (model.showsChat ? model.chatHeight : 0)
         let height = model.open ? notch.height + rows : notch.height
         return VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                NotchShape(topCornerRadius: 8, bottomCornerRadius: showsSecondRow || model.showsLive ? 22 : 14)
+                NotchShape(topCornerRadius: 8, bottomCornerRadius: showsSecondRow || model.showsLive || model.showsChat ? 22 : 14)
                     .fill(Color.black)
                     .frame(width: width + 16, height: height)
                     .shadow(color: .black.opacity(model.open ? 0.35 : 0), radius: 10, y: 4)
@@ -362,11 +418,9 @@ struct IndicatorView: View {
                         rightSide.frame(width: side, alignment: .center)
                     }
                     .frame(width: notch.width + 2 * side, height: notch.height)
+                    if model.showsChat { chatView.frame(width: model.chatWidth, height: model.chatHeight) }
                     if model.showsLive {
                         liveText.frame(width: notch.width + 2 * side - 40, height: IndicatorModel.liveHeight)
-                    }
-                    if let answer = model.answerText {
-                        answerView(answer).frame(width: notch.width + 2 * side - 24, height: IndicatorModel.answerHeight)
                     }
                     if showsSecondRow { secondRow.frame(height: IndicatorModel.controlsHeight) }
                 }
@@ -407,23 +461,51 @@ struct IndicatorView: View {
         }
     }
 
-    /// Ask Veu's answer: scrolls when it's long, and you can select part of it.
-    private func answerView(_ text: String) -> some View {
-        ScrollView {
-            Text(text)
+    /// The Ask Veu conversation: your questions on the right, answers on the left.
+    private var chatView: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(model.turns) { turn in
+                        VStack(alignment: .leading, spacing: 8) {
+                            question(turn.question)
+                            Text(turn.answer)
+                                .foregroundStyle(.white.opacity(0.92))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .id(turn.id)
+                    }
+                    if let pending = model.pending { question(pending).id("pending") }
+                }
                 .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.92))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 6)
+            }
+            .onAppear { scroll.scrollTo(model.turns.last?.id, anchor: .top) }
+            .onChange(of: model.turns.last?.id) { _, id in withAnimation { scroll.scrollTo(id, anchor: .top) } }
+            .onChange(of: model.pending) { _, p in if p != nil { withAnimation { scroll.scrollTo("pending", anchor: .bottom) } } }
         }
-        .scrollIndicators(.automatic)
-        .padding(.horizontal, 10)
+    }
+
+    private func question(_ text: String) -> some View {
+        Text(text)
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.14)))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 40)
     }
 
     private func answerButtons(canReplace: Bool) -> some View {
         HStack(spacing: 10) {
-            Spacer()
+            VStack(alignment: .leading, spacing: 1) {
+                Text(model.answerSource).foregroundStyle(.white.opacity(0.6))
+                if !model.askKeys.isEmpty { Text(Lf("%@ to ask more", model.askKeys)).foregroundStyle(.white.opacity(0.4)) }
+            }
+            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.leading, 10)
+            Spacer(minLength: 0)
             if canReplace {
                 CopyButton(title: L("Replace"), symbol: "arrow.2.squarepath") { model.onReplace() }
             }
@@ -528,6 +610,7 @@ struct IndicatorView: View {
                     .lineLimit(1).minimumScaleFactor(0.75)
                 if model.state == .listening || model.state == .handsFree || model.state == .lecture { timerText }
             }
+            if model.showsChat { chatView.frame(width: model.chatWidth, height: model.chatHeight) }
             if model.showsLive { liveText.frame(width: 230, height: IndicatorModel.liveHeight) }
             if case .result = model.state {
                 HStack { CopyButton { model.onCopy() }; CloseButton { model.onDismiss() } }
@@ -535,10 +618,7 @@ struct IndicatorView: View {
             if case .saved = model.state {
                 HStack { CopyButton(title: L("Copy text")) { model.onCopy() }; CloseButton { model.onDismiss() } }
             }
-            if case .answer(let text, let canReplace) = model.state {
-                answerView(text).frame(width: 320, height: IndicatorModel.answerHeight - 20)
-                answerButtons(canReplace: canReplace)
-            }
+            if case .answer(_, let canReplace) = model.state { answerButtons(canReplace: canReplace).frame(width: model.chatWidth) }
             if case .suggest = model.state {
                 HStack { CopyButton(title: L("Add to words"), symbol: "character.book.closed") { model.onAddWord() }; CloseButton { model.onDismiss() } }
             }

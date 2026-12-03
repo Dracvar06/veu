@@ -3,7 +3,7 @@
 <h1 align="center">Veu</h1>
 
 <p align="center"><b>Private, fast dictation for the Mac.</b> Hold a key, speak, and your words appear wherever you're typing.<br>
-Everything runs on your Mac. No account, no subscription, nothing sent anywhere.</p>
+Everything runs on your Mac. No account, no subscription, nothing sent anywhere (unless you turn on the one optional <a href="#privacy">online model for Ask Veu</a>).</p>
 
 <p align="center"><img src="docs/notch-handsfree.png" width="420" alt="Veu growing out of the MacBook notch while listening, with pause and stop buttons"></p>
 
@@ -16,7 +16,9 @@ Everything runs on your Mac. No account, no subscription, nothing sent anywhere.
 - **Doesn't write down your videos.** While you dictate, the Mac's own speakers are muted, so a video or song playing isn't transcribed too; sound comes back the moment you stop. Or choose **Keep playing** (experimental): Apple's echo cancellation, the one FaceTime uses, takes the video's sound out of what the microphone hears, and the video never stops. Veu keeps the canceller ready (about 70 MB, mic off) so it takes over at once, and sets it up only while nothing is playing, because setting it up makes macOS restart every app's sound for a split second. Headphones are never touched (their sound doesn't reach the mic).
 - **Hands-free.** Press <kbd>Fn</kbd> + <kbd>Shift</kbd> once to start and once to stop. Pause and Stop buttons appear in the notch.
 - **Command mode.** Select some text, hold <kbd>Fn</kbd> + <kbd>Option</kbd> and say what to do: "make it shorter", "make this more formal", "translate to English". With nothing selected, it writes what you ask for.
-- **Ask Veu.** Hold <kbd>Fn</kbd> + <kbd>Command</kbd> and ask a question ("quina diferència hi ha entre un condensador i una resistència?"), or select text and say what to do with it ("tradueix-ho al català"). The answer appears in the notch with *Copy* (and *Replace* if you had text selected). It uses a bigger local model (recommended: `gpt-oss:20b`, about 13 GB) that Veu loads only when you ask and that leaves memory 2 minutes after the last answer. Offline: no internet, so it can't know today's news, and it can be wrong about facts. It can't set alarms or send messages (that's still Siri).
+- **Ask Veu.** Hold <kbd>Fn</kbd> + <kbd>Command</kbd> and ask a question ("quina diferència hi ha entre un condensador i una resistència?"), or select text and say what to do with it ("tradueix-ho al català"). The answer appears in the notch with *Copy* (and *Replace* if you had text selected). It uses a bigger local model (recommended: `gpt-oss:20b`, about 13 GB) that Veu loads only when you ask and that leaves memory 2 minutes after the last answer. It can't browse the web, so it doesn't know today's news, and it can be wrong about facts. It can't set alarms or send messages (that's still Siri). 
+  - **Follow-ups:** while the card is open, hold the keys again and go on ("i la de Suècia?"). Past conversations are in Settings › Conversations, where you can search, continue, copy or delete them.
+  - **Two ways to answer:** *On this Mac* (the default) or *Online*, where `GLM-5.3-Flash` answers from your own Hetzner account and uses no memory. **Online sends your question, any selected text and the earlier messages of that conversation to Hetzner.** The card always says where the answer came from, and without internet or a key the model on your Mac answers instead.
 - **Lecture mode.** Record a whole class from the menu-bar icon. Veu transcribes it in five-minute pieces *while* it records, so a timestamped Markdown transcript (and, if you want, a small audio file) is ready seconds after you stop. Nothing is uploaded, unlike cloud note-takers. Built so a class is never lost:
   - closing the lid pauses the lecture (what was said so far is transcribed first); when you open it, Veu asks *Resume* or *Stop & save* instead of recording somewhere else by itself,
   - the audio is saved to disk as it's recorded, in a format that survives even a crash, and an unfinished lecture is finished from it the next time Veu opens,
@@ -49,7 +51,8 @@ Everything can be changed in **Settings** (menu-bar icon › Settings…, or <kb
 | Writing | Remove "um/uh", automatic spaces, email line layout, the default style, a style for each app |
 | Words | Your word list, their wrong spellings, *Always* or only-when-unsure, learning from corrections on/off |
 | Lectures | Where transcripts are saved (any folder, e.g. inside your notes app), keep the audio or not, continue the last lecture if you start again soon |
-| AI | Which local model tidies text and powers command mode (or off), and the bigger one for Ask Veu |
+| AI | Which local model tidies text and powers command mode (or off); whether Ask Veu answers on this Mac or online, and its model |
+| Conversations | Past Ask Veu conversations: search, continue, copy, delete; keep them or not |
 
 <p align="center"><img src="docs/settings-setup.png" width="420" alt="Setup tab"> <img src="docs/settings-keys.png" width="420" alt="Keys tab"></p>
 
@@ -86,9 +89,10 @@ Veu starts loading the model the moment you press the keys (while you're still t
 
 - Audio is recorded only while you hold the keys (or while hands-free or a lecture is on). The macOS orange microphone dot shows exactly when.
 - Lecture transcripts and audio are saved only in the folder you choose. Ask before you record other people: many schools and countries require permission.
-- Speech is turned into text on your Mac by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). The optional AI runs in Ollama, also on your Mac.
-- The only network connection Veu ever makes is the one-time model download from Hugging Face.
-- Veu keeps a small log of timings (`~/Library/Logs/Veu.log`), never what you said. The Recent list (last 10 dictations) is stored in `~/Library/Application Support/Veu/history.json`; turn it off in Settings › General and it's deleted.
+- Speech is turned into text on your Mac by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). The optional AI runs in Ollama, also on your Mac, with one exception you have to turn on yourself:
+- **Ask Veu set to *Online*** (Settings › AI, off by default) sends the text of your question, any text you had selected and the earlier messages of that conversation to Hetzner's inference API (`inference.hetzner.com`) with your own key. It never sends audio, dictations, lectures or command mode. The key is read from your Mac's Keychain and is never written to a file or the log. Store it with `security add-generic-password -U -a "$USER" -s veu-glm -w`, which asks for the key so it stays out of your shell history.
+- Apart from that, the only network connection Veu ever makes is the one-time model download from Hugging Face.
+- Veu keeps a small log of timings (`~/Library/Logs/Veu.log`), never what you said. The Recent list (last 10 dictations) is stored in `~/Library/Application Support/Veu/history.json`; turn it off in Settings › General and it's deleted. Ask Veu's last 200 conversations (with any text you had selected) are in `conversations.json` in the same folder; turn saving off or delete them in Settings › Conversations.
 
 ## Build from source
 
@@ -112,7 +116,8 @@ Handy test modes (no microphone needed):
 open -n -W ~/Applications/Veu.app --args --echo-test /tmp/echo.txt   # with a video playing: normal vs echo-cancelled
 .build/release/Veu --lecture long-recording.wav           # lecture mode: 5-minute pieces, timestamps
 .build/release/Veu --join previous.md part.md             # add a lecture part to another (changes the files!)
-.build/release/Veu --ask "question" ["selected text"]      # what Ask Veu answers (needs Ollama)
+.build/release/Veu --ask "question" ["selected text"] [--then "follow-up"]   # what Ask Veu answers, with your settings
+.build/release/Veu --render-pane ai out.png [--online]     # a settings tab as a picture (ai or conversations)
 .build/release/Veu --edit "instruction" "text"             # what Fn+Option does with selected text
 .build/release/Veu --clean "um so I I think we should go"
 .build/release/Veu --clean "Dear John, new line thanks. Best, Eloi" --email   # line breaks

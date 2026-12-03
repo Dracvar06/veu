@@ -1,7 +1,8 @@
 import Foundation
 import NaturalLanguage
 
-/// Optional AI help from a small local model in Ollama. Nothing leaves the Mac.
+/// Optional AI help from local models in Ollama. Nothing here leaves the Mac (see OnlineAI for the
+/// one optional exception).
 enum Ollama {
     static let base = URL(string: "http://127.0.0.1:11434")!
     /// The model leaves memory right after it answers ("0"). `warm` loads it while you're
@@ -149,9 +150,21 @@ enum Ollama {
     /// Answers a spoken question, or does a request on the selected text, with a bigger model.
     /// The model stays loaded 2 minutes after answering (so follow-up questions are quick), then
     /// leaves memory by itself.
-    static func ask(_ question: String, selection: String?, model: String, done: @escaping (String?) -> Void) {
+    static func ask(_ messages: [[String: String]], model: String, done: @escaping (String?) -> Void) {
+        chat(model: model, messages: messages,
+             label: "ask", timeout: 120, keepAlive: "2m", think: model.lowercased().contains("gpt-oss") ? "low" : nil,
+             numCtx: 8192) { reply in
+            done(reply?.isEmpty == false ? reply : nil)
+        }
+    }
+
+    /// How much of the conversation so far goes along with a follow-up (characters, newest first).
+    private static let earlierLimit = 12_000
+
+    /// What Ask Veu sends to the model, on this Mac or online.
+    static func askMessages(_ question: String, selection: String?, earlier: [AskTurn] = []) -> [[String: String]] {
         let system = """
-            You are Veu, a helpful assistant on the user's Mac. You run offline: no internet, and no \
+            You are Veu, a helpful assistant on the user's Mac. You can't browse the web, and you have no \
             access to the user's apps, calendar, messages or files. Answer in the language the user \
             speaks (Catalan, Spanish or English) unless they ask for another one. Be short: a few \
             sentences unless they ask for more. Plain text only: no Markdown, no tables, no headings. \
@@ -167,14 +180,20 @@ enum Ollama {
         } else if let target = translationTarget(in: question) {
             user += "\n(Answer with only the translation into \(target).)"
         }
-        if translationTarget(in: question) == nil, let spoken = languageName(of: question) {
+        // (A very short follow-up, "i Suècia?", is too little to tell the language: the conversation shows it.)
+        let tooShort = !earlier.isEmpty && question.split(separator: " ").count < 4
+        if !tooShort, translationTarget(in: question) == nil, let spoken = languageName(of: question) {
             user += "\n(Answer in \(spoken).)"
         }
-        chat(model: model, messages: [["role": "system", "content": system], ["role": "user", "content": user]],
-             label: "ask", timeout: 120, keepAlive: "2m", think: model.lowercased().contains("gpt-oss") ? "low" : nil,
-             numCtx: 8192) { reply in
-            done(reply?.isEmpty == false ? reply : nil)
+        var past: [[String: String]] = []
+        var room = earlierLimit
+        for turn in earlier.reversed() {
+            let asked = turn.selection.map { "Selected text:\n<text>\n\($0)\n</text>\n\nRequest about it: \(turn.question)" } ?? turn.question
+            room -= asked.count + turn.answer.count
+            guard room >= 0 else { break }
+            past = [["role": "user", "content": asked], ["role": "assistant", "content": turn.answer]] + past
         }
+        return [["role": "system", "content": system]] + past + [["role": "user", "content": user]]
     }
 
     // MARK: Which language
@@ -217,6 +236,15 @@ enum Ollama {
 
     // MARK: Plumbing
 
+    /// Removes what models add around the answer: thinking, our own tags, quotes around everything.
+    static func tidyReply(_ reply: String) -> String {
+        var text = reply.replacingOccurrences(of: #"(?s)<think>.*?</think>"#, with: "", options: .regularExpression)
+        text = text.replacingOccurrences(of: "<text>", with: "").replacingOccurrences(of: "</text>", with: "")
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.count > 1, text.first == "\"", text.last == "\"" { text = String(text.dropFirst().dropLast()) }
+        return text
+    }
+
     private static func chat(model: String, messages: [[String: String]], label: String,
                              timeout: TimeInterval = 15, keepAlive: String = keepAlive, think: String? = nil,
                              numCtx: Int = 2048, done: @escaping (String?) -> Void) {
@@ -245,12 +273,8 @@ enum Ollama {
             if let data,
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let message = json["message"] as? [String: Any],
-               var content = message["content"] as? String {
-                content = content.replacingOccurrences(of: #"(?s)<think>.*?</think>"#, with: "", options: .regularExpression)
-                content = content.replacingOccurrences(of: "<text>", with: "").replacingOccurrences(of: "</text>", with: "")
-                content = content.trimmingCharacters(in: .whitespacesAndNewlines)
-                if content.count > 1, content.first == "\"", content.last == "\"" { content = String(content.dropFirst().dropLast()) }
-                reply = content
+               let content = message["content"] as? String {
+                reply = tidyReply(content)
             }
             Log.write("ai \(label) \(model) in \(Int(Date().timeIntervalSince(start) * 1000)) ms, ok=\(reply != nil)")
             DispatchQueue.main.async { done(reply) }

@@ -22,21 +22,28 @@ func runTest(_ body: (@escaping () -> Void) -> Void) -> Never {
 
 // `Veu --render-notch out.png`: draws the notch view offscreen (for checking the design
 // and for the README) without touching the screen.
-// `Veu --ask "question" ["selected text"]`: what Ask Veu answers (needs Ollama).
+// `Veu --ask "question" ["selected text"] [--then "follow-up"]...`: what Ask Veu answers, with the
+// app's own settings (if online is chosen there, this sends the question too). Saves nothing.
 if let question = arg(after: "--ask") {
-    let selected = arg(after: question)
+    let selected = arg(after: question).flatMap { $0 == "--then" ? nil : $0 }
     let app = UserDefaults(suiteName: "local.veu.app")
-    let model = app?.string(forKey: "askModel") ?? Ollama.askRecommended
-    let done = DispatchSemaphore(value: 0)
-    let start = Date()
-    DispatchQueue.main.async {
-        Ollama.ask(question, selection: selected, model: model.isEmpty ? (app?.string(forKey: "aiModel") ?? "") : model) { answer in
-            print("\(Int(Date().timeIntervalSince(start) * 1000)) ms | \(answer ?? "(no answer)")")
-            done.signal()
+    let big = app?.string(forKey: "askModel") ?? Ollama.askRecommended
+    let model = big.isEmpty ? (app?.string(forKey: "aiModel") ?? "") : big
+    var questions = [question]
+    for (i, a) in args.enumerated() where a == "--then" && i + 1 < args.count { questions.append(args[i + 1]) }
+    var turns: [AskTurn] = []
+    runTest { done in
+        func next() {
+            guard turns.count < questions.count else { return done() }
+            let q = questions[turns.count], sel = turns.isEmpty ? selected : nil, start = Date()
+            AskVeu.answer(q, selection: sel, earlier: turns, online: app?.bool(forKey: "askOnline") ?? false, model: model) { answer, online in
+                print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(online ? "online" : "this Mac: " + model) | \(answer ?? "(no answer)")")
+                turns.append(AskTurn(question: q, selection: sel, answer: answer ?? "", online: online))
+                next()
+            }
         }
+        next()
     }
-    DispatchQueue.global().async { done.wait(); exit(0) }
-    RunLoop.main.run()
 }
 
 // `Veu --edit "instruction" "text"`: what Fn+Option does with selected text (needs Ollama).
@@ -69,21 +76,81 @@ if let previous = arg(after: "--join"), let part = arg(after: previous) {
     RunLoop.main.run()
 }
 
+// `Veu --render-pane ai|conversations out.png`: a settings tab drawn offscreen, with sample data.
+if let tab = arg(after: "--render-pane"), let out = arg(after: tab) {
+    MainActor.assumeIsolated {
+        let state = SettingsState()
+        state.ollamaModels = Ollama.models()
+        state.ollamaRunning = true
+        Prefs.shared.renderOnly(online: args.contains("--online"))
+        let c = Conversation(turns: [
+            AskTurn(question: "Tradueix-ho al català", selection: "The meeting is moved to Thursday at three.", answer: "La reunió s'ha passat a dijous a les tres.", online: true),
+            AskTurn(question: "I més formal?", answer: "Us informem que la reunió s'ha ajornat a dijous a les tres.")])
+        let store = ConversationStore(file: nil, sample: [c, Conversation(turns: [AskTurn(question: "Quina és la capital de Noruega?", answer: "Oslo.")])])
+        let view = VStack(alignment: .leading, spacing: 18) {
+            if tab == "ai" { AIPane(prefs: .shared, state: state) } else { ConversationsPane(prefs: .shared, store: store, open: c.id) }
+        }.padding(24).frame(width: 550, alignment: .leading).background(Color(nsColor: .windowBackgroundColor))
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        host.frame.size = host.fittingSize
+        host.layoutSubtreeIfNeeded()
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+        }
+    }
+    exit(0)
+}
+
 // `Veu --click-test`: shows a card for a moment; prints the window and the part that takes clicks.
 if args.contains("--click-test") {
     MainActor.assumeIsolated {
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.finishLaunching()
         let indicator = Indicator()
-        for state in [Indicator.State.suggest("Veu", "view"), .lecture] {
+        for state in [Indicator.State.suggest("Veu", "view"), .lecture, .command, .answer("", canReplace: false)] {
+            if case .answer = state { indicator.model.turns = [AskTurn(question: "Hola?", answer: "Hola! Què necessites?")] }
             indicator.show(state)
             RunLoop.current.run(until: Date().addingTimeInterval(0.8))
             let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
             let mine = wins.first { ($0[kCGWindowOwnerPID as String] as? Int32) == getpid() }
             let b = mine?[kCGWindowBounds as String] as? [String: CGFloat] ?? [:]
             print("\(state): window w=\(Int(b["Width"] ?? 0)) h=\(Int(b["Height"] ?? 0))",
-                  "clickable", indicator.shapeOnScreen.map { "w=\(Int($0.width)) h=\(Int($0.height))" } ?? "none")
+                  "clickable", indicator.shapeOnScreen.map { "w=\(Int($0.width)) h=\(Int($0.height)), centre x=\(Int($0.midX))" } ?? "none",
+                  "| screen centre x=\(Int(NSScreen.main?.frame.midX ?? 0))")
         }
+        indicator.hide()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        // A whole Ask Veu conversation.
+        let m = indicator.model
+        func step(_ name: String, _ state: Indicator.State, wait: Double = 0.8) {
+            indicator.show(state)
+            RunLoop.current.run(until: Date().addingTimeInterval(wait))
+            let r = indicator.shapeOnScreen ?? .zero
+            print("\(name): \(Int(r.width))x\(Int(r.height)), centre x=\(Int(r.midX)), top y=\(Int(r.maxY)), card open=\(indicator.isShowingAnswer), chat=\(m.showsChat)")
+        }
+        m.asking = true
+        step("ask 1: listening", .command)
+        m.pending = "Quina és la capital de Noruega?"
+        step("ask 1: thinking", .writing)
+        m.pending = nil; m.asking = false
+        m.turns = [AskTurn(question: "Quina és la capital de Noruega?", answer: "Oslo.")]
+        step("answer 1", .answer("Oslo.", canReplace: false))
+        m.asking = true
+        step("ask 2: listening", .command)
+        m.pending = "I la de Suècia?"
+        step("ask 2: thinking", .writing)
+        m.pending = nil; m.asking = false
+        m.turns.append(AskTurn(question: "I la de Suècia?", answer: String(repeating: "Estocolm és la capital de Suècia. ", count: 40)))
+        step("long answer 2", .answer("", canReplace: false))
+        indicator.hide()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        print("closing: card open=\(indicator.isShowingAnswer)")
+        m.turns = []; m.asking = true
+        step("new question while closing", .command)
         indicator.hide()
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
     }
@@ -122,13 +189,24 @@ if let out = arg(after: "--render-notch") {
         model.state = args.contains("--saved") ? .saved("Lecture 2026-11-30 10-05")
             : args.contains("--result")
             ? .result("Moltes felicitats, Claude. Ha funcionat perfectament i ara ho provem al Finder.")
-            : args.contains("--answer") ? .answer("Un condensador emmagatzema càrrega elèctrica entre dues plaques separades per un aïllant; la seva capacitat depèn de l'àrea de les plaques i de la distància entre elles. Una resistència, en canvi, s'oposa al pas del corrent i converteix l'energia elèctrica en calor (llei d'Ohm: V = IR). En un circuit, el condensador guarda energia i la torna, mentre que la resistència només la dissipa.", canReplace: true)
+            : args.contains("--answer") ? .answer("", canReplace: true)
+            : args.contains("--ask-more") ? .command
             : args.contains("--suggest") ? .suggest("Claude", "Clàudia")
             : args.contains("--listening") ? .listening : .handsFree
         if args.contains("--live") {
             model.live = "Estimada Esther, t'envio aquest correu per avisar-te sobre els propers esdeveniments de l'Escola Pia de Granollers, i sobretot de la festa que es prepararà per"
         }
-        let size = model.panelSize
+        if args.contains("--answer") || args.contains("--ask-more") {  // Ask Veu; with --short one short answer
+            model.asking = true
+            model.askKeys = "fn ⌘"
+            model.answerSource = AskVeu.source(online: true)
+            model.turns = [AskTurn(question: "Quina és la capital de Noruega?", answer: "La capital de Noruega és Oslo.")]
+            if !args.contains("--short") {
+                model.turns.append(AskTurn(question: "I quina diferència hi ha entre un condensador i una resistència?", answer: "Un condensador emmagatzema càrrega elèctrica entre dues plaques separades per un aïllant. Una resistència, en canvi, s'oposa al pas del corrent i converteix l'energia elèctrica en calor (llei d'Ohm: V = IR)."))
+            }
+        }
+        model.measureChat()
+        let size = model.panelSize(big: model.showsChat)
         let view = IndicatorView(model: model).frame(width: size.width, height: size.height)
             .background(Color(white: 0.16))
         // A real (offscreen) window, not ImageRenderer: that one leaves scroll views empty.
@@ -470,12 +548,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         indicator.onCopy = { [weak self] in
             guard let self else { return }
             Paster.copy(self.cardText)
+            if self.indicator.isShowingAnswer {  // the conversation stays open
+                self.indicator.model.answerSource = L("Copied")
+                return
+            }
             self.indicator.flash(L("Copied"), seconds: 0.9)
         }
         indicator.onReplace = { [weak self] in
             guard let self else { return }
             self.indicator.hide()
             Paster.paste(self.cardText, smartSpace: false)  // replaces the text that's still selected
+        }
+        AskVeu.onContinue = { [weak self] past in
+            guard let self, self.session == .idle, !past.turns.isEmpty else { return }
+            self.conversation = past
+            self.askedAboutSelection = false
+            _ = self.backToAnswer()
         }
         hotkey.onPress = { [weak self] in self?.pressed($0) }
         hotkey.onRelease = { [weak self] in self?.released($0) }
@@ -599,6 +687,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         session = .idle
         statusItem.button?.image = MenuIcon.image(recording: false)
         scheduleIdleUnload()
+        if action == .ask, backToAnswer() { return }
         if escape { indicator.flash(L("Cancelled"), seconds: 0.9) } else { indicator.hide() }
     }
 
@@ -698,7 +787,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             indicator.flash(L("Command mode needs an AI model (Settings › AI)"), seconds: 2.4)
             return
         }
-        if action == .ask, askModel.isEmpty {
+        if action == .ask, askModel.isEmpty, !prefs.askOnline {
             indicator.flash(L("Ask Veu needs an AI model (Settings › AI)"), seconds: 2.4)
             return
         }
@@ -722,7 +811,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if action == .command || action == .ask { Paster.selectedText { [weak self] in self?.selection = $0 } }
         // Load the AI model while you speak (it leaves memory right after it answers).
         if action == .ask {
-            Ollama.warm(askModel)  // the big one takes a few seconds to load: start now
+            AskVeu.warm(online: prefs.askOnline, model: askModel)  // a big model takes a few seconds to load: start now
         } else if !prefs.aiModel.isEmpty, action == .command || prefs.style(for: targetApp, title: targetTitle) != .exact {
             Ollama.warm(prefs.aiModel)
             // Long dictations: keep it loaded until you stop (each warm-up lasts 30 s).
@@ -733,6 +822,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         loadModelIfNeeded()  // if it was resting, it loads while you speak
         play("Tink")
         statusItem.button?.image = MenuIcon.image(recording: true)
+        if action == .ask, !indicator.isShowingAnswer {  // (card open: a follow-up)
+            conversation = Conversation()
+            indicator.model.turns = []
+        }
+        indicator.model.pending = nil
+        indicator.model.asking = action == .ask
+        indicator.model.live = ""
         indicator.show(action == .command || action == .ask ? .command : action == .handsFree ? .handsFree : .listening)
         if prefs.livePreview { startLivePreview() }
         if speakers, prefs.speakerMode == .mute {
@@ -773,12 +869,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         scheduleIdleUnload()
         if action != .handsFree, Date().timeIntervalSince(startedAt) < 0.35 {  // a tap, not a dictation
             session = .idle
+            if action == .ask, backToAnswer() { return }
             indicator.hide()
             return
         }
         play("Pop")
         if AudioRecorder.rms(samples) < 0.002 {
             session = .idle
+            if action == .ask, backToAnswer(L("Didn't hear anything")) { return }
             indicator.flash(L("Didn't hear anything"))
             return
         }
@@ -988,6 +1086,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The model Ask Veu uses: the bigger one from Settings, or the small one if none is set.
     private var askModel: String { prefs.askModel.isEmpty ? prefs.aiModel : prefs.askModel }
 
+    /// The conversation in the notch. Asking again while its card is open adds to it.
+    private var conversation = Conversation()
+    private var askedAboutSelection = false
+
+    /// Shows the conversation's card again (after a cancelled or failed follow-up, or to continue an
+    /// old one). False if there's nothing to show.
+    private func backToAnswer(_ note: String? = nil) -> Bool {
+        guard let last = conversation.turns.last else { return false }
+        indicator.model.asking = false
+        indicator.model.pending = nil
+        indicator.model.turns = conversation.turns
+        indicator.model.askKeys = prefs.shortcuts[.ask].map { $0.isOff ? "" : $0.symbols } ?? ""
+        indicator.model.answerSource = note ?? AskVeu.source(online: last.online)
+        cardText = last.answer
+        indicator.show(.answer(last.answer, canReplace: askedAboutSelection))
+        return true
+    }
+
     /// Ask Veu: a spoken question (or a request about the selected text), answered in the notch.
     private func runAsk(_ samples: [Float]) {
         transcribe(samples) { [weak self] raw in
@@ -995,15 +1111,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let question = TextCleaner.clean(raw)
             guard !question.isEmpty else {
                 self.session = .idle
-                return self.indicator.flash(L("Didn't catch that"))
+                if !self.backToAnswer(L("Didn't catch that")) { self.indicator.flash(L("Didn't catch that")) }
+                return
             }
-            let selection = self.selection
-            Ollama.ask(question, selection: selection, model: self.askModel) { answer in
+            let earlier = self.conversation.turns
+            let selected = self.selection
+            // The same text is usually still selected for a follow-up: the model already has it.
+            let isNew = selected != earlier.last(where: { $0.selection != nil })?.selection
+            self.indicator.model.pending = question
+            self.indicator.show(.writing)
+            AskVeu.answer(question, selection: isNew ? selected : nil, earlier: earlier,
+                          online: self.prefs.askOnline, model: self.askModel) { answer, online in
                 self.session = .idle
                 self.scheduleIdleUnload()
-                guard let answer else { return self.indicator.flash(L("The AI model didn't answer"), seconds: 2) }
-                self.cardText = answer
-                self.indicator.show(.answer(answer, canReplace: selection != nil))
+                guard let answer else {
+                    if !self.backToAnswer(L("The AI model didn't answer")) {
+                        self.indicator.flash(L("The AI model didn't answer"), seconds: 2)
+                    }
+                    return
+                }
+                self.conversation.turns.append(AskTurn(question: question, selection: isNew ? selected : nil,
+                                                       answer: answer, online: online))
+                if self.prefs.keepConversations { ConversationStore.shared.save(self.conversation) }
+                self.askedAboutSelection = selected != nil
+                _ = self.backToAnswer()
             }
         }
     }
@@ -1135,6 +1266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         copy.isEnabled = !lastText.isEmpty
         menu.addItem(copy)
         menu.addItem(.separator())
+        menu.addItem(item(L("Conversations…"), #selector(openConversations)))
         let settings = item(L("Settings…"), #selector(openSettings))
         settings.keyEquivalent = ","
         menu.addItem(settings)
@@ -1155,6 +1287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func pickLanguage(_ sender: NSMenuItem) { prefs.language = sender.representedObject as? String ?? "auto" }
     @objc private func openSettings() { SettingsWindowController.shared.show() }
+    @objc private func openConversations() { SettingsWindowController.shared.show(tab: .conversations) }
     @objc private func copyLast() { Paster.copy(lastText) }
     @objc private func copyHistory(_ sender: NSMenuItem) {
         Paster.copy(sender.representedObject as? String ?? "")

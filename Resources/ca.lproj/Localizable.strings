@@ -98,7 +98,6 @@
 "AI" = "IA";
 "You're all set" = "Tot a punt";
 "Set up Veu" = "Configura Veu";
-"Three things, once. Everything runs on this Mac; nothing is sent anywhere." = "Tres coses, una sola vegada. Tot funciona en aquest Mac; no s'envia res enlloc.";
 "Speech model" = "Model de veu";
 "Whisper large-v3-turbo, 1.6 GB, downloaded once from Hugging Face." = "Whisper large-v3-turbo, 1,6 GB, que es baixa una sola vegada de Hugging Face.";
 "%lld%%" = "%lld%%";
@@ -231,7 +230,6 @@
 "Ask Veu needs an AI model (Settings › AI)" = "Pregunta a Veu necessita un model d'IA (Configuració › IA)";
 "Ask Veu: hold %@ and ask a question, or select text and say what to do with it." = "Pregunta a Veu: mantén %@ i fes una pregunta, o selecciona text i digues què n'has de fer.";
 "Hold the keys and ask a question, or select text and say what to do with it (\"tradueix-ho al català\"). The answer appears in the notch. Uses the bigger model in Settings › AI." = "Mantén les tecles i fes una pregunta, o selecciona text i digues què cal fer-ne (\"tradueix-ho al català\"). La resposta apareix al notch. Fa servir el model més gran de Configuració › IA.";
-"Model for Ask Veu" = "Model per a Pregunta a Veu";
 "Replace" = "Substitueix";
 "Same as above" = "El mateix que a dalt";
 "Veu" = "Veu";
@@ -246,3 +244,33 @@
 "Normal" = "Normal";
 "A little more (1.5×)" = "Una mica més (1,5×)";
 "Three times (3×)" = "El triple (3×)";
+
+/* Ask Veu online */
+"Answered on this Mac" = "Respost en aquest Mac";
+"GLM · sent to Hetzner" = "GLM · enviat a Hetzner";
+"No key stored yet, so the model below answers. Run this in Terminal and paste your Hetzner key when it asks:" = "Encara no hi ha cap clau desada, així que respon el model de sota. Executa això al Terminal i enganxa-hi la clau de Hetzner quan te la demani:";
+"Three things, once. Everything runs on this Mac unless you choose GLM online for Ask Veu." = "Tres coses, una sola vegada. Tot funciona en aquest Mac, tret que triïs GLM en línia per a Pregunta a Veu.";
+"%@ to ask more" = "%@ per preguntar més";
+"Where Ask Veu answers" = "On respon Pregunta a Veu";
+"On this Mac (private, works without internet)" = "En aquest Mac (privat, funciona sense internet)";
+"Online: GLM on your Hetzner account (uses no memory)" = "En línia: GLM amb el teu compte de Hetzner (no ocupa memòria)";
+"Model on this Mac" = "Model en aquest Mac";
+"Model on this Mac, for when online can't answer" = "Model en aquest Mac, per quan en línia no pugui respondre";
+"Your question, any text you had selected and the earlier messages of that conversation are sent to Hetzner's servers. Everything else stays on this Mac: your voice, dictations, lectures and command mode." = "La pregunta, el text que tinguis seleccionat i els missatges anteriors d'aquella conversa s'envien als servidors de Hetzner. Tota la resta es queda en aquest Mac: la veu, els dictats, les classes i el mode d'ordres.";
+
+/* Conversations */
+"Conversations" = "Converses";
+"Conversations…" = "Converses…";
+"What you asked Veu, with the answers." = "El que has preguntat a Veu, amb les respostes.";
+"Keep past conversations" = "Guarda les converses anteriors";
+"The last %lld are kept, only on this Mac. Turning this off stops saving new ones; the ones below stay until you delete them." = "Es guarden les últimes %lld, només en aquest Mac. Si ho desactives no se'n guarden de noves; les de sota es queden fins que les esborris.";
+"Search" = "Cerca";
+"Delete" = "Esborra";
+"Delete all" = "Esborra-les totes";
+"Delete all…" = "Esborra-les totes…";
+"Delete all conversations?" = "Vols esborrar totes les converses?";
+"This can't be undone." = "No es pot desfer.";
+"Nothing here yet. Hold %@ and ask something." = "Encara no hi ha res. Mantén %@ i pregunta alguna cosa.";
+"Nothing found." = "No s'ha trobat res.";
+"Continue" = "Continua";
+"You" = "Tu";

@@ -28,7 +28,7 @@ final class SettingsWindowController {
 }
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case setup, general, keys, languages, writing, words, lectures, ai
+    case setup, general, keys, languages, writing, words, lectures, ai, conversations
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -40,6 +40,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .words: return L("Words")
         case .lectures: return L("Lectures")
         case .ai: return L("AI")
+        case .conversations: return L("Conversations")
         }
     }
     var symbol: String {
@@ -52,6 +53,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .words: return "character.book.closed"
         case .lectures: return "graduationcap"
         case .ai: return "sparkles"
+        case .conversations: return "bubble.left.and.bubble.right"
         }
     }
 }
@@ -117,6 +119,7 @@ struct SettingsView: View {
                     case .words: WordsPane(prefs: prefs, state: state)
                     case .lectures: LecturesPane(prefs: prefs)
                     case .ai: AIPane(prefs: prefs, state: state)
+                    case .conversations: ConversationsPane(prefs: prefs, store: .shared)
                     }
                 }
                 .padding(24)
@@ -166,7 +169,7 @@ struct SetupPane: View {
 
     var body: some View {
         PaneHeader(title: state.allReady ? L("You're all set") : L("Set up Veu"),
-                   subtitle: L("Three things, once. Everything runs on this Mac; nothing is sent anywhere."))
+                   subtitle: L("Three things, once. Everything runs on this Mac unless you choose GLM online for Ask Veu."))
         Card {
             step(done: state.modelReady, number: 1, title: L("Speech model"),
                  detail: L("Whisper large-v3-turbo, 1.6 GB, downloaded once from Hugging Face.")) {
@@ -518,6 +521,8 @@ struct AIPane: View {
     @ObservedObject var prefs: Prefs
     @ObservedObject var state: SettingsState
 
+    @State private var hasKey: Bool?
+
     var body: some View {
         PaneHeader(title: L("AI"), subtitle: L("Optional. A small local model tidies your text and powers command mode."))
         Card {
@@ -539,22 +544,35 @@ struct AIPane: View {
                 }
             }
         }
-        if state.ollamaRunning {
-            Card {
-                Text("Model for Ask Veu").font(.headline)
-                Picker("", selection: $prefs.askModel) {
-                    Text("Same as above").tag("")
-                    ForEach(state.ollamaModels) { m in
-                        Text("\(m.name)  ·  \(String(format: "%.1f", m.sizeGB)) GB").tag(m.name)
-                    }
-                }
-                .pickerStyle(.radioGroup).labelsHidden()
-                Hint(text: Lf("Ask Veu (%@) answers questions and translates. A bigger model answers much better but needs more memory: Veu loads it only when you ask, and it frees the memory 2 minutes after the last answer. Recommended: %@.", prefs.shortcuts[.ask]?.title ?? "", Ollama.askRecommended))
-                if !state.ollamaModels.contains(where: { $0.name == Ollama.askRecommended }) {
-                    Text("To get it, run this in Terminal:  ollama pull \(Ollama.askRecommended)").font(.callout.monospaced()).textSelection(.enabled)
+        Card {
+            Text("Where Ask Veu answers").font(.headline)
+            Picker("", selection: $prefs.askOnline) {
+                Text("On this Mac (private, works without internet)").tag(false)
+                Text("Online: GLM on your Hetzner account (uses no memory)").tag(true)
+            }
+            .pickerStyle(.radioGroup).labelsHidden()
+            if prefs.askOnline {
+                Label("Your question, any text you had selected and the earlier messages of that conversation are sent to Hetzner's servers. Everything else stays on this Mac: your voice, dictations, lectures and command mode.", systemImage: "network")
+                if hasKey == false {
+                    Text("No key stored yet, so the model below answers. Run this in Terminal and paste your Hetzner key when it asks:")
+                    Text(OnlineAI.keyCommand).font(.callout.monospaced()).textSelection(.enabled)
                 }
             }
+            Divider()
+            Text(prefs.askOnline ? L("Model on this Mac, for when online can't answer") : L("Model on this Mac")).font(.subheadline.weight(.semibold))
+            Picker("", selection: $prefs.askModel) {
+                Text("Same as above").tag("")
+                ForEach(state.ollamaModels) { m in
+                    Text("\(m.name)  ·  \(String(format: "%.1f", m.sizeGB)) GB").tag(m.name)
+                }
+            }
+            .pickerStyle(.radioGroup).labelsHidden()
+            Hint(text: Lf("Ask Veu (%@) answers questions and translates. A bigger model answers much better but needs more memory: Veu loads it only when you ask, and it frees the memory 2 minutes after the last answer. Recommended: %@.", prefs.shortcuts[.ask]?.title ?? "", Ollama.askRecommended))
+            if state.ollamaRunning, !prefs.askOnline, !state.ollamaModels.contains(where: { $0.name == prefs.askModel || prefs.askModel.isEmpty }) {
+                Text("To get it, run this in Terminal:  ollama pull \(Ollama.askRecommended)").font(.callout.monospaced()).textSelection(.enabled)
+            }
         }
+        .onAppear { OnlineAI.hasKey { hasKey = $0 } }
         Card {
             Text("What the AI does").font(.headline)
             Label("Tidies each dictation in the style you chose for that app (Writing tab).", systemImage: "text.badge.checkmark")
