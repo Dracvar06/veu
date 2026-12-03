@@ -1,0 +1,10 @@
+<resources>
+    <color name="paper">#FFFBF2</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#231C10</color>
+    <color name="soft">#6F6553</color>
+    <color name="line">#EADFC8</color>
+    <color name="red">#D9342B</color>
+    <color name="yellow">#FFB51E</color>
+    <bool name="light">true</bool>
+</resources>

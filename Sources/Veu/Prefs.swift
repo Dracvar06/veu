@@ -167,6 +167,9 @@ final class Prefs: ObservableObject {
     @Published var lectureFolder: String { didSet { d.set(lectureFolder, forKey: "lectureFolder") } }
     /// After a lecture, work out who spoke when (Speakers).
     @Published var lectureSpeakers: Bool { didSet { d.set(lectureSpeakers, forKey: "lectureSpeakers") } }
+    /// Recordings from the phone (PhoneInbox), and the code the phone has to know.
+    @Published var phoneInbox: Bool { didSet { d.set(phoneInbox, forKey: "phoneInbox") } }
+    @Published var phoneCode: String { didSet { d.set(phoneCode, forKey: "phoneCode") } }
     @Published var keepLectureAudio: Bool { didSet { d.set(keepLectureAudio, forKey: "keepLectureAudio") } }
     /// Starting a lecture again within this many minutes of stopping adds it to the last one (0 = never).
     @Published var lectureContinueMinutes: Int { didSet { d.set(lectureContinueMinutes, forKey: "lectureContinueMinutes") } }
@@ -233,6 +236,8 @@ final class Prefs: ObservableObject {
         placement = IndicatorPlacement(rawValue: d.string(forKey: "placement") ?? "") ?? .automatic
         idleMinutes = d.object(forKey: "idleMinutes") as? Int ?? 10
         lectureFolder = d.string(forKey: "lectureFolder") ?? Self.defaultLectureFolder
+        phoneInbox = d.bool(forKey: "phoneInbox")
+        phoneCode = d.string(forKey: "phoneCode") ?? ""
         lectureSpeakers = d.bool(forKey: "lectureSpeakers")
         keepLectureAudio = d.object(forKey: "keepLectureAudio") as? Bool ?? true
         lectureContinueMinutes = d.object(forKey: "lectureContinueMinutes") as? Int ?? 5
@@ -347,12 +352,14 @@ final class Prefs: ObservableObject {
     func resetAll() {
         for key in ["shortcuts", "micKey", "language", "autoLanguages", "languageBoosts", "mainLanguage", "mainLanguageBoost", "aiModel", "styles", "defaultStyle", "removeFillers",
                     "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "echoAlwaysReady", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
-                    "keepLectureAudio", "lectureSpeakers", "lectureContinueMinutes", "askModel", "askOnline", "askSeesScreen", "askAssistant", "assistantURL", "assistantName", "askReplaces", "keepConversations"] {
+                    "keepLectureAudio", "phoneInbox", "phoneCode", "lectureSpeakers", "lectureContinueMinutes", "askModel", "askOnline", "askSeesScreen", "askAssistant", "assistantURL", "assistantName", "askReplaces", "keepConversations"] {
             d.removeObject(forKey: key)
         }
         lectureFolder = Self.defaultLectureFolder
         keepLectureAudio = true
         lectureSpeakers = false
+        phoneInbox = false
+        phoneCode = ""
         lectureContinueMinutes = 5
         shortcuts = Dictionary(uniqueKeysWithValues: Action.allCases.map { ($0, $0.defaultCombo) })
         micKey = ""

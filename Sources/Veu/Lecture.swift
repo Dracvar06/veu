@@ -249,7 +249,9 @@ final class LectureSession {
             return
         }
         let asset = AVURLAsset(url: working)
-        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else { return }
+        // The phone's audio is already compressed: only wrapped, not compressed a second time.
+        let preset = working.pathExtension == "aac" ? AVAssetExportPresetPassthrough : AVAssetExportPresetAppleM4A
+        guard let export = AVAssetExportSession(asset: asset, presetName: preset) else { return }
         try? FileManager.default.removeItem(at: final)
         export.outputURL = final
         export.outputFileType = .m4a
@@ -347,7 +349,7 @@ final class LectureSession {
 
     static func render(started: Date, duration: Double, language: String, audioName: String?,
                        segments: [Whisper.Segment], notes: [(at: Double, text: String)], final: Bool,
-                       recovered: Bool = false) -> String {
+                       recovered: Bool = false, fromPhone: Bool = false) -> String {
         let dateF = DateFormatter()
         dateF.dateFormat = "yyyy-MM-dd"
         let timeF = DateFormatter()
@@ -363,6 +365,7 @@ final class LectureSession {
             language: \(language)
             """
         if let audioName { md += "\naudio: \"\(audioName)\"" }
+        if fromPhone { md += "\n\(phoneMark)" }
         md += """
 
             transcribed: on this Mac with Veu (Whisper large-v3-turbo)
@@ -559,13 +562,35 @@ final class LectureSession {
 
     // MARK: Recovery (Veu was closed or crashed during a lecture)
 
+    /// Puts a recording from the phone in the lectures folder, with a transcript that still has to be written. Returns that transcript.
+    /// The audio comes as it was recorded and is only wrapped into an .m4a when it's transcribed, so nothing can be lost on the way.
+    static func adopt(phoneAudio: URL, started: Date) -> URL? {
+        let folder = Prefs.shared.lectureFolderURL, files = FileManager.default
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH-mm"
+        let first = "Lecture \(f.string(from: started))"
+        var name = first, n = 2
+        while files.fileExists(atPath: folder.appendingPathComponent(name + ".md").path) { name = "\(first) (\(n))"; n += 1 }
+        let transcript = folder.appendingPathComponent(name + ".md")
+        do {
+            try files.moveItem(at: phoneAudio, to: folder.appendingPathComponent(name + " (phone).aac"))
+            try "---\n\(phoneMark)\n---\n\n\(unfinishedMarker)\n".write(to: transcript, atomically: true, encoding: .utf8)
+            return transcript
+        } catch {
+            Log.write("phone: couldn't save: \(error.localizedDescription)")
+            return nil
+        }
+    }
+    static let phoneMark = "recorded: on the phone"
+
     /// Lectures whose transcript never got finished, with the audio to finish them from.
     static func unfinished(in folder: URL) -> [(transcript: URL, audio: URL)] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "md" }.compactMap { md in
             guard let text = try? String(contentsOf: md, encoding: .utf8), text.contains(unfinishedMarker) else { return nil }
             let base = md.deletingPathExtension().lastPathComponent
-            let candidates = [base + " (recording).caf", base + ".m4a"].map { folder.appendingPathComponent($0) }
+            let candidates = [base + " (recording).caf", base + " (phone).aac", base + ".m4a"].map { folder.appendingPathComponent($0) }
             guard let audio = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return nil }
             return (md, audio)
         }
@@ -587,14 +612,16 @@ final class LectureSession {
             let started = f.date(from: String(base.dropFirst("Lecture ".count).prefix(16)))
                 ?? ((try? transcript.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
             let keep = Prefs.shared.keepLectureAudio
-            let finalAudio = audio.pathExtension == "caf"
+            let fromPhone = (try? String(contentsOf: transcript, encoding: .utf8))?.contains(phoneMark) == true
+            let temporary = audio.pathExtension != "m4a"
+            let finalAudio = temporary
                 ? (keep ? transcript.deletingLastPathComponent().appendingPathComponent(base + ".m4a") : nil)
                 : audio
             let md = render(started: started, duration: duration, language: language,
                             audioName: finalAudio?.lastPathComponent, segments: segments, notes: [], final: true,
-                            recovered: true)
+                            recovered: !fromPhone, fromPhone: fromPhone)
             try? md.write(to: transcript, atomically: true, encoding: .utf8)
-            if audio.pathExtension == "caf" { finishAudio(working: audio, final: finalAudio) }
+            if temporary { finishAudio(working: audio, final: finalAudio) }
             Log.write("lecture recovered: \(clock(duration)), \(segments.count) segments")
             done(transcript)
         }
@@ -657,7 +684,16 @@ final class LectureSession {
     /// Transcribes an existing recording in 5-minute pieces (recovery, and `Veu --lecture file`).
     static func transcribeFile(_ url: URL, whisper: Whisper,
                                done: @escaping (_ segments: [Whisper.Segment], _ language: String, _ duration: Double) -> Void) {
-        guard let samples = try? AudioRecorder.readFile(url), !samples.isEmpty else { return done([], "?", 0) }
+        // Reading an hour of audio takes a moment: not on the main thread, where Veu would stand still.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let samples = (try? AudioRecorder.readFile(url)) ?? []
+            DispatchQueue.main.async { transcribeSamples(samples, whisper: whisper, done: done) }
+        }
+    }
+
+    private static func transcribeSamples(_ samples: [Float], whisper: Whisper,
+                                          done: @escaping (_ segments: [Whisper.Segment], _ language: String, _ duration: Double) -> Void) {
+        guard !samples.isEmpty else { return done([], "?", 0) }
         let duration = Double(samples.count) / 16_000
         var chunks: [(Int, [Float])] = []
         var offset = 0

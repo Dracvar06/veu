@@ -1,0 +1,36 @@
+<resources>
+    <string name="start">Record</string>
+    <string name="stop">Stop and save</string>
+    <string name="pause">Pause</string>
+    <string name="resume">Resume</string>
+    <string name="recording">Recording</string>
+    <string name="paused">Paused</string>
+    <string name="ready">Tap to record. The screen can be off.</string>
+    <string name="consent">Ask before you record other people.</string>
+    <string name="none">Your recordings appear here.</string>
+    <string name="on_phone">Only on this phone</string>
+    <string name="sending">Sending…</string>
+    <string name="on_mac">On your Mac</string>
+    <string name="send">Send to Mac</string>
+    <string name="send_again">Send again</string>
+    <string name="delete">Delete</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete_ask">Delete this recording from the phone?</string>
+    <string name="delete_unsent">It isn\'t on your Mac yet, so it will be gone for good.</string>
+    <string name="delete_sent">Your Mac keeps its copy.</string>
+    <string name="mac">My Mac</string>
+    <string name="mac_help">In Veu on your Mac: Settings › Lectures › Receive recordings from your phone. Copy the address and the code here. Both devices need Tailscale.</string>
+    <string name="address">Address (100.…)</string>
+    <string name="code">Code</string>
+    <string name="auto">Send by itself on Wi-Fi</string>
+    <string name="save">Save and check</string>
+    <string name="found">Connected to Veu on your Mac</string>
+    <string name="no_mac">Can\'t reach the Mac. Is it awake, and is Tailscale on?</string>
+    <string name="wrong_code">The Mac answered, but the code is wrong</string>
+    <string name="bad_address">That isn\'t a Tailscale address (100.64 to 100.127)</string>
+    <string name="failed">Not sent. The recording is safe here</string>
+    <string name="mic_needed">Veu needs the microphone to record</string>
+    <string name="mic_failed">The microphone couldn\'t start. Is another app using it?</string>
+    <string name="space">Almost no space left on the phone: saved</string>
+    <string name="channel">Recording</string>
+</resources>

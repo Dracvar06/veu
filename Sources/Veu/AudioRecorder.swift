@@ -306,16 +306,22 @@ final class AudioRecorder {
         return Array(UnsafeBufferPointer(start: data, count: Int(out.frameLength)))
     }
 
-    /// Reads an audio file (any format macOS knows) as 16 kHz mono samples. Used by the test mode.
+    /// Reads an audio file (any format macOS knows) as 16 kHz mono samples.
+    /// In blocks and until nothing comes: `file.length` is only a guess for some formats (the phone's .aac), and the end would be missing.
     static func readFile(_ url: URL) throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
-        let format = file.processingFormat
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
-            return []
+        guard let converter = AVAudioConverter(from: file.processingFormat, to: targetFormat),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 262_144) else { return [] }
+        var all: [Float] = []
+        while true {
+            do { try file.read(into: buffer, frameCount: buffer.frameCapacity) } catch {
+                if all.isEmpty { throw error }
+                break  // the end, or a damaged part: keep what there is
+            }
+            guard buffer.frameLength > 0 else { break }
+            all += convert(buffer, with: converter) ?? []
         }
-        try file.read(into: buffer)
-        let converter = AVAudioConverter(from: format, to: targetFormat)
-        return convert(buffer, with: converter, final: true) ?? []
+        return all
     }
 
     /// Overall loudness of a recording, to skip silent ones (whisper invents text from silence).

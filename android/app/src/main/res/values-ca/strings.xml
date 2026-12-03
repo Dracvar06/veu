@@ -1,0 +1,36 @@
+<resources>
+    <string name="start">Grava</string>
+    <string name="stop">Atura i desa</string>
+    <string name="pause">Pausa</string>
+    <string name="resume">Continua</string>
+    <string name="recording">Gravant</string>
+    <string name="paused">En pausa</string>
+    <string name="ready">Toca per gravar. La pantalla pot estar apagada.</string>
+    <string name="consent">Demana permís abans de gravar altres persones.</string>
+    <string name="none">Aquí apareixeran les gravacions.</string>
+    <string name="on_phone">Només en aquest mòbil</string>
+    <string name="sending">S\'està enviant…</string>
+    <string name="on_mac">Al Mac</string>
+    <string name="send">Envia al Mac</string>
+    <string name="send_again">Torna a enviar</string>
+    <string name="delete">Esborra</string>
+    <string name="cancel">Cancel·la</string>
+    <string name="delete_ask">Vols esborrar aquesta gravació del mòbil?</string>
+    <string name="delete_unsent">Encara no és al Mac, així que es perdrà del tot.</string>
+    <string name="delete_sent">El Mac conserva la seva còpia.</string>
+    <string name="mac">El meu Mac</string>
+    <string name="mac_help">A Veu, al Mac: Configuració › Classes › Rep gravacions del mòbil. Copia aquí l\'adreça i el codi. Tots dos necessiten Tailscale.</string>
+    <string name="address">Adreça (100.…)</string>
+    <string name="code">Codi</string>
+    <string name="auto">Envia-les soles amb Wi-Fi</string>
+    <string name="save">Desa i comprova</string>
+    <string name="found">Connectat amb Veu al Mac</string>
+    <string name="no_mac">No trobo el Mac. Està despert i amb Tailscale?</string>
+    <string name="wrong_code">El Mac respon, però el codi no és correcte</string>
+    <string name="bad_address">No és una adreça de Tailscale (100.64 a 100.127)</string>
+    <string name="failed">No s\'ha enviat. La gravació està segura aquí</string>
+    <string name="mic_needed">Veu necessita el micròfon per gravar</string>
+    <string name="mic_failed">No s\'ha pogut obrir el micròfon. El fa servir una altra aplicació?</string>
+    <string name="space">Gairebé no queda espai al mòbil: s\'ha desat</string>
+    <string name="channel">Gravació</string>
+</resources>

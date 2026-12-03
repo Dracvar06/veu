@@ -26,6 +26,7 @@ Everything runs on your Mac. No account, no subscription, nothing sent anywhere 
 - **Lecture mode.** Record a whole class from the menu-bar icon. Veu transcribes it in five-minute pieces *while* it records, so a timestamped Markdown transcript (and, if you want, a small audio file) is ready seconds after you stop. Nothing is uploaded, unlike cloud note-takers. Built so a class is never lost:
   - **who is speaking** (optional, off by default): for meetings and classes with questions, the transcript says *Speaker 1*, *Speaker 2*… Voices are told apart on your Mac after you stop. Veu doesn't know whose they are: you put the names in,
   - **transcribe again**: run a saved recording through Veu once more, for example to add the speakers later,
+  - **from your phone** (optional, off by default): a small Android app records when your Mac isn't with you, and your Mac transcribes it later. See [Record with your phone](#optional-record-with-your-phone),
   - closing the lid pauses the lecture (what was said so far is transcribed first); when you open it, Veu asks *Resume* or *Stop & save* instead of recording somewhere else by itself,
   - the audio is saved to disk as it's recorded, in a format that survives even a crash, and an unfinished lecture is finished from it the next time Veu opens,
   - stopped by mistake? Start again within a few minutes (2, 5 or 8, your choice) and the new part is added to the end of the same lecture, text and audio, with a note where recording stopped,
@@ -56,7 +57,7 @@ Everything can be changed in **Settings** (menu-bar icon › Settings…, or <kb
 | Languages | One fixed language, or which languages auto-detect chooses between |
 | Writing | Remove "um/uh", automatic spaces, email line layout, the default style, a style for each app |
 | Words | Your word list, their wrong spellings, *Always* or only-when-unsure, learning from corrections on/off |
-| Lectures | Where transcripts are saved (any folder, e.g. inside your notes app), keep the audio or not, continue the last lecture if you start again soon |
+| Lectures | Where transcripts are saved (any folder, e.g. inside your notes app), keep the audio or not, continue the last lecture if you start again soon, mark who is speaking, receive recordings from your phone |
 | AI | Which local model tidies text (or off); whether Ask Veu answers on this Mac or online, its model, and whether it changes selected text right away |
 | Conversations | Past Ask Veu conversations: search, continue, copy, delete; keep them or not |
 
@@ -115,12 +116,34 @@ If the reply has a line with ✏️ (a list of what it changed), Veu shows the r
 
 Test runs (`Veu --ask`) add `"test": true`, so your assistant can avoid saving anything. `http://` works only inside private networks (home or Tailscale); anywhere else use `https://`. On a home network, plain `http://` isn't encrypted, so Tailscale or `https://` is better.
 
+## Optional: record with your phone
+
+`android/` is a small recorder for Android 12 or newer. It only records: big button, pause, works with the screen off, and a recording survives even if the phone dies in the middle. Your Mac does the transcribing, with your languages and your words. There is no account and no server in between.
+
+You need [Tailscale](https://tailscale.com) (free) on the Mac and the phone, with the same account.
+
+1. On the Mac: Settings › Lectures › *Receive recordings from your phone*. It shows an address and a code.
+2. Build the app and install it with the phone connected by USB (you need [Android Studio](https://developer.android.com/studio), and *USB debugging* turned on in the phone):
+
+   ```sh
+   cd android
+   export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+   export ANDROID_HOME="$HOME/Library/Android/sdk"
+   ./gradlew assembleDebug
+   "$ANDROID_HOME/platform-tools/adb" install -r app/build/outputs/apk/debug/app-debug.apk
+   ```
+
+3. On the phone: Veu › *My Mac*, and type the address and the code.
+
+After that, recordings are sent by themselves on Wi-Fi (you can turn that off), or when you tap *Send to Mac*. If the Mac is asleep, the phone tries again later. The phone keeps its copy until you delete it.
+
 ## Privacy
 
 - Audio is recorded only while you hold the keys (or while hands-free or a lecture is on). The macOS orange microphone dot shows exactly when.
 - Lecture transcripts and audio are saved only in the folder you choose. Ask before you record other people: many schools and countries require permission.
 - Speech is turned into text on your Mac by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). The optional AI runs in Ollama, also on your Mac, with one exception you have to turn on yourself:
 - **Ask Veu set to *Online*** (Settings › AI, off by default) sends the text of your question, any text you had selected and the earlier messages of that conversation to Hetzner's inference API (`inference.hetzner.com`) with your own key. If you also turn on *Let it look at the screen*, questions that need it send one picture of the screen you're on, **with everything visible on it**; the picture is never saved on your Mac. If you also connect your own assistant, Veu sends your question to the address you gave, and what it answers may go to Hetzner as part of that conversation. It never sends audio, dictations or lectures. The key is read from your Mac's Keychain and is never written to a file or the log. Store it with `security add-generic-password -U -a "$USER" -s veu-glm -w`, which asks for the key so it stays out of your shell history.
+- **Receive recordings from your phone** (Settings › Lectures, off by default) makes your Mac listen on port 7464. It answers only devices on your own Tailscale network that know the code. The Android app sends recordings only to a Tailscale address, and to nobody else.
 - Apart from that, the only network connection Veu ever makes is the one-time model download from Hugging Face (and another 22 MB, once, if you turn on *Mark who is speaking*). Telling voices apart happens on your Mac, and nothing about anyone's voice is stored.
 - Veu keeps a small log of timings (`~/Library/Logs/Veu.log`), never what you said. The Recent list (last 10 dictations) is stored in `~/Library/Application Support/Veu/history.json`; turn it off in Settings › General and it's deleted. Ask Veu's last 200 conversations (with any text you had selected) are in `conversations.json` in the same folder; turn saving off or delete them in Settings › Conversations.
 

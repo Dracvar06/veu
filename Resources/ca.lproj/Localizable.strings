@@ -315,3 +315,10 @@
 "Speaker %@:" = "Persona %@:";
 "Speaker numbers start again here." = "Aquí els números de les persones tornen a començar.";
 "Cancel" = "Cancel·la";
+
+/* Recordings from the phone (PhoneInbox.swift) */
+"Receive recordings from your phone" = "Rep gravacions del mòbil";
+"The Veu app for Android records, and this Mac transcribes and keeps it with your other lectures. Both need Tailscale, so recordings travel encrypted and only between your own devices. The README explains how to install it." = "L'app Veu per a Android grava, i aquest Mac ho transcriu i ho guarda amb les altres classes. Tots dos necessiten Tailscale, així les gravacions viatgen xifrades i només entre els teus dispositius. El README explica com instal·lar-la.";
+"Tailscale isn't connected on this Mac." = "Tailscale no està connectat en aquest Mac.";
+"Code" = "Codi";
+"New code" = "Codi nou";

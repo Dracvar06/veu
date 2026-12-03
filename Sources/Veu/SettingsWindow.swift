@@ -679,6 +679,24 @@ struct LecturesPane: View {
             }
         }
         .onAppear { if prefs.lectureSpeakers { prepareVoices() } }
+        Card {
+            Toggle("Receive recordings from your phone", isOn: Binding(get: { prefs.phoneInbox }, set: { on in
+                if on, prefs.phoneCode.isEmpty { prefs.phoneCode = PhoneInbox.newCode() }
+                prefs.phoneInbox = on
+            }))
+            Hint(text: L("The Veu app for Android records, and this Mac transcribes and keeps it with your other lectures. Both need Tailscale, so recordings travel encrypted and only between your own devices. The README explains how to install it."))
+            if prefs.phoneInbox {
+                if let address = PhoneInbox.address() {
+                    HStack { Text("Address"); Text(address).font(.body.monospaced()).textSelection(.enabled) }
+                } else {
+                    Label("Tailscale isn't connected on this Mac.", systemImage: "exclamationmark.triangle")
+                }
+                HStack {
+                    Text("Code"); Text(prefs.phoneCode).font(.body.monospaced()).textSelection(.enabled)
+                    Button("New code") { prefs.phoneCode = PhoneInbox.newCode() }
+                }
+            }
+        }
         if !recent.isEmpty {
             Card {
                 Text("Recent").font(.headline)

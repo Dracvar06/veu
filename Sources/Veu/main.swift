@@ -596,6 +596,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hotkey = Hotkey()
     private let micKey = MicKey()
     private var micKeySub: AnyCancellable?
+    private var phoneSub: AnyCancellable?
+    /// An unfinished or phone recording is being transcribed.
+    private var recovering = false
+    /// Once each while Veu is open, so audio that can't be read isn't tried forever.
+    private var recoveryTried: Set<URL> = []
     private let indicator = Indicator()
     private var statusItem: NSStatusItem!
     private var status = L("Starting…")
@@ -713,6 +718,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             status = L("Needs the speech model")
         }
+        PhoneInbox.shared.onRecording = { [weak self] _, _ in self?.transcribeFromPhone() }
+        phoneSub = prefs.$phoneInbox.removeDuplicates().sink { PhoneInbox.shared.set($0) }
         startHotkeyWhenAllowed()
         // The first time Veu runs from an Applications folder it opens at login by itself, so
         // dictation works after a restart (macOS shows a notice; turn it off in Settings › General).
@@ -774,7 +781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let testSeconds = UserDefaults.standard.object(forKey: "idleUnloadSeconds") as? Double
         guard testSeconds != nil || prefs.idleMinutes > 0 else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.session == .idle, SettingsWindowController.shared.state.redoing == nil else { return }
+            guard let self, self.session == .idle, !self.recovering, SettingsWindowController.shared.state.redoing == nil else { return }
             self.whisper.unload()
             self.status = L("Ready (resting to save memory)")
         }
@@ -1079,6 +1086,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.cardText = LectureSession.plainText(of: lecture)
                 self.indicator.saved(lecture.deletingPathExtension().lastPathComponent)
                 self.scheduleIdleUnload()
+                self.transcribeFromPhone()  // whatever came in during the class
             }
             guard let target else { return saved(url) }
             // Started again soon after stopping: add this part to the end of that lecture.
@@ -1099,6 +1107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         LectureSession.redo(transcript: url, whisper: whisper) { [weak self] ok in
             state.redoing = nil
             self?.scheduleIdleUnload()
+            self?.transcribeFromPhone()
             guard self?.session == .idle else { return }
             if ok {
                 self?.lastLecture = url
@@ -1138,18 +1147,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Finishes lectures that were interrupted (Veu quit or crashed) from their saved audio.
-    private func recoverUnfinishedLectures() {
-        var queue = LectureSession.unfinished(in: prefs.lectureFolderURL)
-        guard !queue.isEmpty else { return }
+    private func recoverUnfinishedLectures() { recover(LectureSession.unfinished(in: prefs.lectureFolderURL)) }
+
+    /// Recordings from the phone, when nothing else is being recorded or transcribed. (Never the lecture recording right now.)
+    private func transcribeFromPhone() {
+        guard lecture == nil, !recovering, SettingsWindowController.shared.state.redoing == nil, ModelManager.shared.isReady else { return }
+        recover(LectureSession.unfinished(in: prefs.lectureFolderURL).filter {
+            !recoveryTried.contains($0.transcript) && (try? String(contentsOf: $0.transcript, encoding: .utf8))?.contains(LectureSession.phoneMark) == true
+        })
+    }
+
+    private func recover(_ found: [(transcript: URL, audio: URL)]) {
+        var queue = found
+        guard !queue.isEmpty, !recovering else { return }
+        recovering = true
+        loadModelIfNeeded()
         func next() {
-            guard !queue.isEmpty else { return scheduleIdleUnload() }
+            guard !queue.isEmpty else {
+                recovering = false
+                scheduleIdleUnload()
+                return
+            }
             let item = queue.removeFirst()
+            recoveryTried.insert(item.transcript)
             idleUnload?.cancel()
             LectureSession.recover(transcript: item.transcript, audio: item.audio, whisper: whisper) { [weak self] url in
                 self?.lastLecture = url
                 self?.cardText = LectureSession.plainText(of: url)
-                if self?.session == .idle { self?.indicator.saved(Lf("Recovered: %@", url.deletingPathExtension().lastPathComponent)) }
+                let name = url.deletingPathExtension().lastPathComponent
+                let fromPhone = (try? String(contentsOf: url, encoding: .utf8))?.contains(LectureSession.phoneMark) == true
+                if self?.session == .idle { self?.indicator.saved(fromPhone ? name : Lf("Recovered: %@", name)) }
                 next()
+                self?.transcribeFromPhone()  // another one may have come in meanwhile
             }
         }
         next()
