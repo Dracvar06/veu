@@ -105,7 +105,7 @@ final class Prefs: ObservableObject {
     /// The bigger model on this Mac for Ask Veu ("" = use the small one).
     @Published var askModel: String { didSet { d.set(askModel, forKey: "askModel") } }
     /// Ask Veu answers with GLM online (OnlineAI); `askModel` then only steps in when that fails.
-    @Published var askOnline: Bool { didSet { d.set(askOnline, forKey: "askOnline") } }
+    @Published var askOnline: Bool { didSet { if !drawingOnly { d.set(askOnline, forKey: "askOnline") } } }
     /// GLM online may ask for a picture of the screen when a question needs it.
     @Published var askSeesScreen: Bool { didSet { d.set(askSeesScreen, forKey: "askSeesScreen") } }
     /// Your own assistant (AskTools): whether GLM may ask it, its address and what you call it.
@@ -334,8 +334,12 @@ final class Prefs: ObservableObject {
         }
     }
 
-    /// For drawing settings offscreen in a test run (a different settings domain than the app's).
-    func renderOnly(online: Bool) { if askOnline != online { askOnline = online } }
+    /// For drawing settings offscreen in a test run. Nothing is saved: run from Veu.app, these are your real settings.
+    func renderOnly(online: Bool) {
+        drawingOnly = true
+        askOnline = online
+    }
+    private var drawingOnly = false
 
     func resetAll() {
         for key in ["shortcuts", "micKey", "language", "autoLanguages", "languageBoosts", "mainLanguage", "mainLanguageBoost", "aiModel", "styles", "defaultStyle", "removeFillers",

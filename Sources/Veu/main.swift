@@ -358,6 +358,18 @@ if let out = arg(after: "--free-test") {
     }
 }
 
+// `open -n Veu.app --args --echo-race OUT [--old]`: sets up echo cancellation six times at once, the way quick presses
+// did. It must write "finished"; with --old (without Veu's queue) it can lock up for good, so kill it.
+// The microphone isn't recorded. (Other apps' sound may skip.)
+if let out = arg(after: "--echo-race") {
+    runTest { done in
+        AudioRecorder.race(queued: !args.contains("--old")) { report in
+            try? report.write(toFile: out, atomically: true, encoding: .utf8)
+            done()
+        }
+    }
+}
+
 // `open -n -W Veu.app --args --first-test OUT [--spare]` while something plays: are the first
 // recordings after launch silent? (--spare: with echo cancellation prepared, like Keep playing)
 if let out = arg(after: "--first-test") {

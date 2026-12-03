@@ -17,6 +17,11 @@ final class AudioRecorder {
     /// in about a third of a second instead of a second and a half.
     private var spareEcho: AVAudioEngine?
     private var preparingEcho = false
+    /// Echo cancellation is created and freed here, one at a time. Two at once lock each other inside macOS for good,
+    /// and then everything that touches the microphone waits forever (2026-12-03: quick F5 presses froze Veu).
+    private static let echoQueue = DispatchQueue(label: "veu.echo", qos: .userInitiated)
+    /// A quick tap (to write) shouldn't set up echo cancellation at all.
+    private static let echoDelay = 0.4
     private var spareObserver: NSObjectProtocol?
     /// Bumped on every start/stop so a slow echo start that arrives too late is thrown away.
     private var generation = 0
@@ -89,6 +94,7 @@ final class AudioRecorder {
             e.stop()
         }
         engine = nil
+        Self.free(echoEngine)
         echoEngine = nil
         useEcho = false
         do {
@@ -102,11 +108,12 @@ final class AudioRecorder {
     /// "Keep playing": starts Apple's echo cancellation (the one FaceTime uses) in the
     /// background and switches the recording over to it when it's ready, so sound playing on
     /// the speakers is taken out of the microphone. `ready(true)` is called on the main thread
-    /// once it has taken over (`ready(false)` if it couldn't start).
+    /// once it has taken over (`ready(false)` if it couldn't start), and not at all if you already stopped.
     func startEchoCancellation(ready: @escaping (Bool) -> Void) {
         let gen = generation
         let spare = takeSpare()
-        DispatchQueue.global(qos: .userInitiated).async {
+        Self.echoQueue.asyncAfter(deadline: .now() + Self.echoDelay) {
+            guard gen == self.generation else { return }  // you already stopped (a spare is freed here, on this queue)
             let started = Date()
             let echo: AVAudioEngine?
             do { echo = try self.makeEngine(echo: true, gen: gen, reuse: spare) } catch {
@@ -118,6 +125,7 @@ final class AudioRecorder {
                 guard gen == self.generation, self.engine != nil else {  // you already stopped
                     echo.inputNode.removeTap(onBus: 0)
                     echo.stop()
+                    Self.free(echo)
                     return
                 }
                 self.echoEngine = echo
@@ -135,7 +143,7 @@ final class AudioRecorder {
     func prepareEchoCancellation() {
         guard spareEcho == nil, !preparingEcho else { return }
         preparingEcho = true
-        DispatchQueue.global(qos: .utility).async {
+        Self.echoQueue.async {
             let started = Date()
             let engine = try? Self.echoEngine()
             Log.write("echo cancellation prepared ok=\(engine != nil) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
@@ -151,7 +159,14 @@ final class AudioRecorder {
     func dropEchoCancellation() {
         if let spareObserver { NotificationCenter.default.removeObserver(spareObserver) }
         spareObserver = nil
+        Self.free(spareEcho)
         spareEcho = nil
+    }
+
+    /// Lets go of an echo-cancelling engine on its queue, never while another one is being set up.
+    private static func free(_ engine: AVAudioEngine?) {
+        guard let engine else { return }
+        echoQueue.async { withExtendedLifetime(engine) {} }
     }
 
     private func takeSpare() -> AVAudioEngine? {
@@ -169,6 +184,18 @@ final class AudioRecorder {
                                                                object: engine, queue: .main) { [weak self] _ in
             self?.dropEchoCancellation()
         }
+    }
+
+    /// Test (`--echo-race`): six set-ups asked for at the same time. `done` on the main thread.
+    static func race(queued: Bool, done: @escaping (String) -> Void) {
+        let group = DispatchGroup(), started = Date()
+        for _ in 0..<6 {
+            (queued ? echoQueue : DispatchQueue.global(qos: .userInitiated)).async(group: group) {
+                guard let engine = try? echoEngine() else { return }
+                withExtendedLifetime(engine) { _ = engine.inputNode.outputFormat(forBus: 0) }
+            }
+        }
+        group.notify(queue: .main) { done("finished in \(Int(Date().timeIntervalSince(started) * 1000)) ms\n") }
     }
 
     private static func echoEngine() throws -> AVAudioEngine {
