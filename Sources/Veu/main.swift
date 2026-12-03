@@ -23,12 +23,16 @@ func runTest(_ body: (@escaping () -> Void) -> Void) -> Never {
 // `Veu --render-notch out.png`: draws the notch view offscreen (for checking the design
 // and for the README) without touching the screen.
 // `Veu --ask "question" ["selected text"] [--then "follow-up"]...`: what Ask Veu answers, with the
-// app's own settings (if online is chosen there, this sends the question too). Saves nothing.
+// app's own settings (if online is chosen there, this sends the question too), or with --local and
+// --model NAME. Saves nothing.
 if let question = arg(after: "--ask") {
-    let selected = arg(after: question).flatMap { $0 == "--then" ? nil : $0 }
-    let app = UserDefaults(suiteName: "local.veu.app")
-    let big = app?.string(forKey: "askModel") ?? Ollama.askRecommended
-    let model = big.isEmpty ? (app?.string(forKey: "aiModel") ?? "") : big
+    let selected = arg(after: question).flatMap { $0.hasPrefix("--") ? nil : $0 }
+    // Inside Veu.app these are its own settings already (macOS gives nothing for an app's own name).
+    let app = Bundle.main.bundleIdentifier == "local.veu.app" ? UserDefaults.standard : UserDefaults(suiteName: "local.veu.app")
+    let small = app?.string(forKey: "aiModel") ?? ""
+    let big = arg(after: "--model") ?? app?.string(forKey: "askModel") ?? Ollama.askRecommended
+    let model = big.isEmpty ? small : big
+    let online = (app?.bool(forKey: "askOnline") ?? false) && !args.contains("--local")
     var questions = [question]
     for (i, a) in args.enumerated() where a == "--then" && i + 1 < args.count { questions.append(args[i + 1]) }
     var turns: [AskTurn] = []
@@ -36,7 +40,7 @@ if let question = arg(after: "--ask") {
         func next() {
             guard turns.count < questions.count else { return done() }
             let q = questions[turns.count], sel = turns.isEmpty ? selected : nil, start = Date()
-            AskVeu.answer(q, selection: sel, earlier: turns, online: app?.bool(forKey: "askOnline") ?? false, model: model) { answer, online in
+            AskVeu.answer(q, selection: sel, earlier: turns, online: online, model: model, small: small) { answer, online in
                 print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(online ? "online" : "this Mac: " + model) | \(answer ?? "(no answer)")")
                 turns.append(AskTurn(question: q, selection: sel, answer: answer ?? "", online: online))
                 next()
@@ -1121,7 +1125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.indicator.model.pending = question
             self.indicator.show(.writing)
             AskVeu.answer(question, selection: isNew ? selected : nil, earlier: earlier,
-                          online: self.prefs.askOnline, model: self.askModel) { answer, online in
+                          online: self.prefs.askOnline, model: self.askModel, small: self.prefs.aiModel) { answer, online in
                 self.session = .idle
                 self.scheduleIdleUnload()
                 guard let answer else {

@@ -88,13 +88,21 @@ enum AskVeu {
     }
 
     /// `model` is the one on this Mac; with `online` it's only used if GLM can't answer.
+    /// `small` answers if `model` fails at once (it isn't installed).
     /// `done(answer, online)` on the main thread; nil if nothing could answer.
     static func answer(_ question: String, selection: String?, earlier: [AskTurn] = [], online: Bool, model: String,
-                       done: @escaping (String?, _ online: Bool) -> Void) {
+                       small: String, done: @escaping (String?, _ online: Bool) -> Void) {
         let messages = Ollama.askMessages(question, selection: selection, earlier: earlier)
         func local() {
             guard !model.isEmpty else { return done(nil, false) }
-            Ollama.ask(messages, model: model) { done($0, false) }
+            let start = Date()
+            Ollama.ask(messages, model: model) { reply in
+                guard reply == nil, !small.isEmpty, small != model, Date().timeIntervalSince(start) < 5 else {
+                    return done(reply, false)
+                }
+                Log.write("ai ask: \(model) not available, using \(small)")
+                Ollama.ask(messages, model: small) { done($0, false) }
+            }
         }
         guard online else { return local() }
         OnlineAI.chat(messages: messages) { reply in
