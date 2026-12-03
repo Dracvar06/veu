@@ -234,10 +234,10 @@ final class Indicator {
         let inset = screen.safeAreaInsets.top
         if Prefs.shared.placement == .automatic, inset > 0,
            let left = screen.auxiliaryTopLeftArea?.width, let right = screen.auxiliaryTopRightArea?.width {
-            // macOS rounds the notch's height down, and the menu bar can be taller still: a shape of just
-            // `inset` leaves a thin bright line. One point too many can't be seen (black on black).
+            // Exactly as tall as the menu bar: `inset` is a point short of it (a thin bright line shows),
+            // and a point more sticks out below. With no menu bar (full screen), `inset` + 1 is the same.
             let menuBar = screen.frame.maxY - screen.visibleFrame.maxY
-            let height = (menuBar > inset && menuBar < inset + 8 ? menuBar : inset) + 1
+            let height = menuBar >= inset && menuBar < inset + 8 ? menuBar : inset + 1
             model.notch = CGSize(width: screen.frame.width - left - right, height: height)
         } else {
             model.notch = nil
