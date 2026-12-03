@@ -208,13 +208,29 @@ final class LectureSession {
         onFinished = finished
         stopEngine()
         audioFile = nil  // closes the working audio file
+        if prefs.lectureSpeakers {
+            // The working audio goes away once it's converted: keep hold of it under another name until the voices are done.
+            let held = FileManager.default.temporaryDirectory.appendingPathComponent("veu-voices-\(UUID().uuidString).caf")
+            if (try? FileManager.default.linkItem(at: workingAudioURL, to: held)) != nil
+                || (try? FileManager.default.copyItem(at: workingAudioURL, to: held)) != nil { heldAudio = held }
+        }
         finishAudio()
         cutChunk(force: true)
         if pending == 0 { finish() }
     }
 
+    private var heldAudio: URL?
+
     private func finish() {
         writeTranscript(final: true)
+        if let audio = heldAudio {  // the transcript is safe already: now who said what
+            heldAudio = nil
+            return Speakers.label(segments, audio: audio) { labelled in
+                try? FileManager.default.removeItem(at: audio)
+                self.segments = labelled
+                self.finish()
+            }
+        }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
         Log.write("lecture saved: \(Self.clock(recordedSeconds)), \(segments.count) segments")
@@ -361,8 +377,10 @@ final class LectureSession {
         var pendingNotes = notes.sorted { $0.at < $1.at }
         var paragraph = ""
         var paragraphStart = 0.0
+        var speaker: Int?
         func flush() {
-            if !paragraph.isEmpty { md += "\n**[\(clock(paragraphStart))]** \(paragraph)\n" }
+            let who = speaker.map { "**" + Lf("Speaker %@:", String($0)) + "** " } ?? ""
+            if !paragraph.isEmpty { md += "\n**[\(clock(paragraphStart))]** \(who)\(paragraph)\n" }
             paragraph = ""
         }
         for s in segments {
@@ -371,6 +389,8 @@ final class LectureSession {
                 md += "\n*\(note.text)*\n"
                 pendingNotes.removeFirst()
             }
+            if s.speaker != speaker { flush() }
+            speaker = s.speaker
             if paragraph.isEmpty { paragraphStart = s.start }
             paragraph += (paragraph.isEmpty ? "" : " ") + s.text
             if s.end - paragraphStart >= 60, ".?!".contains(paragraph.last ?? " ") { flush() }
@@ -498,6 +518,8 @@ final class LectureSession {
         let timeF = DateFormatter()
         timeF.dateFormat = "HH:mm"
         let gap = Lf("Not recorded from %@ to %@.", timeF.string(from: gapFrom), timeF.string(from: gapTo))
+            // Each part numbers its own voices.
+            + (body.contains("]** **" + L("Speaker %@:").prefix(4)) ? " " + L("Speaker numbers start again here.") : "")
         return head + "\n\n> " + gap + "\n\n" + body + "\n"
     }
 
@@ -552,7 +574,7 @@ final class LectureSession {
     /// Re-transcribes the whole saved audio and writes a finished transcript.
     static func recover(transcript: URL, audio: URL, whisper: Whisper, done: @escaping (URL) -> Void) {
         Log.write("lecture recovery started: \(transcript.lastPathComponent)")
-        transcribeFile(audio, whisper: whisper) { segments, language, duration in
+        transcribe(audio, whisper: whisper) { segments, language, duration in
             // Never replace a transcript with less than it has: if the audio can't be read,
             // leave everything as it is (and try again next time).
             guard duration > 1 else {
@@ -578,6 +600,60 @@ final class LectureSession {
         }
     }
 
+    /// Writes a finished lecture's transcript again from its audio (better words, or speakers added later).
+    /// The old one goes to the Trash. `done(false)`: nothing was changed.
+    static func redo(transcript: URL, whisper: Whisper, speakers: Bool = Prefs.shared.lectureSpeakers, done: @escaping (Bool) -> Void) {
+        let base = transcript.deletingPathExtension().lastPathComponent
+        let audio = transcript.deletingLastPathComponent().appendingPathComponent(base + ".m4a")
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH-mm"
+        guard FileManager.default.fileExists(atPath: audio.path),
+              let started = f.date(from: String(base.dropFirst("Lecture ".count).prefix(16))) else { return done(false) }
+        // "Not recorded from 11:20 to 11:24" and the like stay, where they were.
+        let notes = keptNotes(in: transcript)
+        transcribe(audio, whisper: whisper, speakers: speakers) { segments, language, duration in
+            guard duration > 1, !segments.isEmpty else { return done(false) }
+            let md = render(started: started, duration: duration, language: language, audioName: audio.lastPathComponent,
+                            segments: segments, notes: notes, final: true)
+            do {
+                try FileManager.default.trashItem(at: transcript, resultingItemURL: nil)
+                try md.write(to: transcript, atomically: true, encoding: .utf8)
+                Log.write("lecture transcribed again: \(base)")
+                done(true)
+            } catch {
+                Log.write("lecture transcribe again: \(error.localizedDescription)")
+                done(false)
+            }
+        }
+    }
+
+    /// The lines between paragraphs that aren't speech, with the time of the paragraph that follows.
+    static func keptNotes(in transcript: URL) -> [(at: Double, text: String)] {
+        guard let text = try? String(contentsOf: transcript, encoding: .utf8) else { return [] }
+        var waiting: [String] = [], notes: [(at: Double, text: String)] = []
+        for line in text.components(separatedBy: "\n") {
+            if line.hasPrefix("**["), let end = line.range(of: "]**") {
+                let at = seconds(String(line[line.index(line.startIndex, offsetBy: 3)..<end.lowerBound])) ?? 0
+                notes += waiting.map { (at, $0) }
+                waiting = []
+            } else if line.hasPrefix("> ") {
+                waiting.append(String(line.dropFirst(2)))
+            } else if line.hasPrefix("*"), line.hasSuffix("*"), !line.hasPrefix("**"), line.count > 2 {
+                waiting.append(String(line.dropFirst().dropLast()))
+            }
+        }
+        return notes
+    }
+
+    /// `transcribeFile`, plus the speakers if you want them.
+    private static func transcribe(_ audio: URL, whisper: Whisper, speakers: Bool = Prefs.shared.lectureSpeakers,
+                                   done: @escaping (_ segments: [Whisper.Segment], _ language: String, _ duration: Double) -> Void) {
+        transcribeFile(audio, whisper: whisper) { segments, language, duration in
+            guard speakers, !segments.isEmpty else { return done(segments, language, duration) }
+            Speakers.label(segments, audio: audio) { done($0, language, duration) }
+        }
+    }
+
     /// Transcribes an existing recording in 5-minute pieces (recovery, and `Veu --lecture file`).
     static func transcribeFile(_ url: URL, whisper: Whisper,
                                done: @escaping (_ segments: [Whisper.Segment], _ language: String, _ duration: Double) -> Void) {
@@ -595,18 +671,20 @@ final class LectureSession {
         }
         var all: [Whisper.Segment] = []
         var languages: [String: Int] = [:]
-        var remaining = chunks.count
-        for (start, piece) in chunks {
+        // One piece after the other, so a dictation can go in between.
+        func next() {
+            guard !chunks.isEmpty else {
+                return done(all.sorted { $0.start < $1.start }, languages.max { $0.value < $1.value }?.key ?? "?", duration)
+            }
+            let (start, piece) = chunks.removeFirst()
             whisper.transcribeSegments(samples: piece + endPadding, language: Prefs.shared.language,
                                        candidates: Prefs.shared.autoLanguages, prompt: Prefs.shared.whisperPrompt) { segs, lang in
                 let kept = tidy(segs, shift: Double(start) / 16_000, prefs: Prefs.shared)
                 all += kept
                 if !kept.isEmpty { languages[lang, default: 0] += kept.count }
-                remaining -= 1
-                if remaining == 0 {
-                    done(all.sorted { $0.start < $1.start }, languages.max { $0.value < $1.value }?.key ?? "?", duration)
-                }
+                next()
             }
         }
+        next()
     }
 }

@@ -72,6 +72,9 @@ final class SettingsState: ObservableObject {
 
     var allReady: Bool { accessibility && microphone == .authorized && modelReady }
     var onDownloadModel: () -> Void = {}
+    /// The lecture being transcribed again, and how to start one.
+    @Published var redoing: URL?
+    var onTranscribeAgain: (URL) -> Void = { _ in }
 
     func refresh() {
         accessibility = AXIsProcessTrusted()
@@ -117,7 +120,7 @@ struct SettingsView: View {
                     case .languages: LanguagesPane(prefs: prefs)
                     case .writing: WritingPane(prefs: prefs)
                     case .words: WordsPane(prefs: prefs, state: state)
-                    case .lectures: LecturesPane(prefs: prefs)
+                    case .lectures: LecturesPane(prefs: prefs, state: state)
                     case .ai: AIPane(prefs: prefs, state: state)
                     case .conversations: ConversationsPane(prefs: prefs, store: .shared)
                     }
@@ -629,6 +632,9 @@ struct AIPane: View {
 
 struct LecturesPane: View {
     @ObservedObject var prefs: Prefs
+    @ObservedObject var state: SettingsState
+    @State private var voicesReady: Bool?
+    @State private var confirming: URL?
     @State private var recent: [URL] = []
 
     var body: some View {
@@ -658,6 +664,21 @@ struct LecturesPane: View {
             }
             Hint(text: L("Continuing adds the new part to the end of the last lecture (text and audio), with a note where recording stopped."))
         }
+        Card {
+            Toggle("Mark who is speaking (Speaker 1, Speaker 2…)", isOn: Binding(get: { prefs.lectureSpeakers }, set: { on in
+                prefs.lectureSpeakers = on
+                if on { prepareVoices() }
+            }))
+            Hint(text: L("For meetings and classes with questions. After you stop, Veu tells the voices apart on this Mac. It doesn't know whose they are, so put the names in yourself. People far from the microphone or talking at once can be mixed up. Needs about 22 MB of models, downloaded once from Hugging Face."))
+            if prefs.lectureSpeakers, voicesReady == nil { Text("Getting the voice models…").font(.callout).foregroundStyle(.secondary) }
+            if prefs.lectureSpeakers, voicesReady == false {
+                HStack {
+                    Label("Couldn't download the voice models.", systemImage: "exclamationmark.triangle")
+                    Button("Try again") { prepareVoices() }
+                }
+            }
+        }
+        .onAppear { if prefs.lectureSpeakers { prepareVoices() } }
         if !recent.isEmpty {
             Card {
                 Text("Recent").font(.headline)
@@ -665,6 +686,11 @@ struct LecturesPane: View {
                     HStack {
                         Label(url.deletingPathExtension().lastPathComponent, systemImage: "doc.text")
                         Spacer()
+                        if state.redoing == url {
+                            ProgressView().controlSize(.small)
+                        } else if hasAudio(url) {
+                            Button("Transcribe again") { confirming = url }.disabled(state.redoing != nil)
+                        }
                         Button("Copy text") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(LectureSession.plainText(of: url), forType: .string)
@@ -672,6 +698,13 @@ struct LecturesPane: View {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     }
                 }
+                Hint(text: L("Transcribe again listens to the saved audio once more, with the settings you have now. It takes a few minutes and keeps your Mac busy."))
+            }
+            .alert("Transcribe this lecture again?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
+                Button("Transcribe again") { if let url = confirming { state.onTranscribeAgain(url) } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The new text takes the place of the old one, which goes to the Trash with any changes you made in it.")
             }
         }
         Card {
@@ -679,6 +712,15 @@ struct LecturesPane: View {
                   systemImage: "hand.raised").font(.callout).foregroundStyle(.secondary)
         }
         Spacer().onAppear(perform: loadRecent)
+    }
+
+    private func prepareVoices() {
+        voicesReady = Speakers.isReady ? true : nil
+        if voicesReady == nil { Speakers.prepare { voicesReady = $0 } }
+    }
+
+    private func hasAudio(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.deletingPathExtension().appendingPathExtension("m4a").path)
     }
 
     private var keyHint: String {

@@ -85,7 +85,7 @@ if let previous = arg(after: "--join"), let part = arg(after: previous) {
     RunLoop.main.run()
 }
 
-// `Veu --render-pane ai|keys|conversations out.png`: a settings tab drawn offscreen, with sample data.
+// `Veu --render-pane ai|keys|lectures|conversations out.png`: a settings tab drawn offscreen, with sample data.
 if let tab = arg(after: "--render-pane"), let out = arg(after: tab) {
     MainActor.assumeIsolated {
         let state = SettingsState()
@@ -97,7 +97,7 @@ if let tab = arg(after: "--render-pane"), let out = arg(after: tab) {
             AskTurn(question: "I més formal?", answer: "Us informem que la reunió s'ha ajornat a dijous a les tres.")])
         let store = ConversationStore(file: nil, sample: [c, Conversation(turns: [AskTurn(question: "Quina és la capital de Noruega?", answer: "Oslo.")])])
         let view = VStack(alignment: .leading, spacing: 18) {
-            if tab == "ai" { AIPane(prefs: .shared, state: state) } else if tab == "keys" { KeysPane(prefs: .shared) } else { ConversationsPane(prefs: .shared, store: store, open: c.id) }
+            if tab == "ai" { AIPane(prefs: .shared, state: state) } else if tab == "keys" { KeysPane(prefs: .shared) } else if tab == "lectures" { LecturesPane(prefs: .shared, state: state) } else { ConversationsPane(prefs: .shared, store: store, open: c.id) }
         }.padding(24).frame(width: 550, alignment: .leading).background(Color(nsColor: .windowBackgroundColor))
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
@@ -491,6 +491,44 @@ if let path = arg(after: "--confidence") {
     }
 }
 
+// `Veu --redo TRANSCRIPT.md [--voices]`: what "Transcribe again" does (the file IS replaced: use a copy).
+if let path = arg(after: "--redo") {
+    let whisper = Whisper()
+    runTest { done in
+        whisper.load(path: Settings.modelURL.path) { _ in
+            let start = Date()
+            LectureSession.redo(transcript: URL(fileURLWithPath: path), whisper: whisper, speakers: args.contains("--voices")) { ok in
+                var use = rusage()
+                getrusage(RUSAGE_SELF, &use)
+                print("ok \(ok), \(Int(Date().timeIntervalSince(start))) s, at most \(use.ru_maxrss / 1_000_000) MB")
+                whisper.unload(wait: true)
+                done()
+            }
+        }
+    }
+}
+
+// `Veu --segments FILE FROM TO [--old] [--words "a, b"]`: transcribes part of a recording (seconds) the way a lecture is.
+if let path = arg(after: "--segments"), let from = args.firstIndex(of: path).flatMap({ Int(args[$0 + 1]) }),
+   let to = args.firstIndex(of: path).flatMap({ Int(args[$0 + 2]) }) {
+    Whisper.oldWay = args.contains("--old")
+    let whisper = Whisper()
+    runTest { done in
+        whisper.load(path: Settings.modelURL.path) { _ in
+            let all = (try? AudioRecorder.readFile(URL(fileURLWithPath: path))) ?? []
+            let piece = Array(all[min(all.count, from * 16_000)..<min(all.count, to * 16_000)]), start = Date()
+            whisper.transcribeSegments(samples: piece + LectureSession.endPadding, language: arg(after: "--lang") ?? "auto",
+                                       candidates: ["ca", "es", "en"], prompt: arg(after: "--words")) { segments, language in
+                let stuck = Whisper.stuckParts(segments).reduce(0) { $0 + $1.count }
+                print("\(language), \(segments.count) sentences, \(stuck) repeated, \(Int(Date().timeIntervalSince(start))) s")
+                for s in segments { print("[\(LectureSession.clock(s.start + Double(from)))] \(s.text.trimmingCharacters(in: .whitespaces))") }
+                whisper.unload(wait: true)
+                done()
+            }
+        }
+    }
+}
+
 // `Veu --correction "typed" "corrected"`: would Veu offer to add a word?
 if let typed = arg(after: "--correction"), let corrected = arg(after: typed) {
     if CorrectionWatcher.isGone(typed: typed, now: corrected) {
@@ -653,6 +691,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let settings = SettingsWindowController.shared.state
         settings.onDownloadModel = { [weak self] in self?.downloadModel() }
+        settings.onTranscribeAgain = { [weak self] in self?.transcribeAgain($0) }
 
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass),
@@ -735,7 +774,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let testSeconds = UserDefaults.standard.object(forKey: "idleUnloadSeconds") as? Double
         guard testSeconds != nil || prefs.idleMinutes > 0 else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.session == .idle else { return }
+            guard let self, self.session == .idle, SettingsWindowController.shared.state.redoing == nil else { return }
             self.whisper.unload()
             self.status = L("Ready (resting to save memory)")
         }
@@ -1045,6 +1084,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Started again soon after stopping: add this part to the end of that lecture.
             LectureSession.join(part: url, into: target.url, gapFrom: target.stoppedAt, gapTo: current.started) { ok in
                 saved(ok ? target.url : url)
+            }
+        }
+    }
+
+    /// Settings › Lectures › Transcribe again.
+    private func transcribeAgain(_ url: URL) {
+        let state = SettingsWindowController.shared.state
+        guard state.redoing == nil, ModelManager.shared.isReady else { return }
+        guard lecture == nil else { return indicator.flash(L("A lecture is recording")) }
+        state.redoing = url
+        idleUnload?.cancel()
+        loadModelIfNeeded()
+        LectureSession.redo(transcript: url, whisper: whisper) { [weak self] ok in
+            state.redoing = nil
+            self?.scheduleIdleUnload()
+            guard self?.session == .idle else { return }
+            if ok {
+                self?.lastLecture = url
+                self?.cardText = LectureSession.plainText(of: url)
+                self?.indicator.saved(url.deletingPathExtension().lastPathComponent)
+            } else {
+                self?.indicator.flash(L("Couldn't transcribe it again; the old text is still there"), seconds: 3)
             }
         }
     }

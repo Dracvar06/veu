@@ -300,3 +300,18 @@
 "Microphone key (F5)" = "Tecla del micròfon (F5)";
 "Leave it to macOS" = "Deixa-la per a macOS";
 "The key with a microphone on it, which macOS uses for Siri or its own dictation. Veu can use it too, besides the keys above. macOS gets it back when you quit Veu." = "La tecla que té un micròfon dibuixat, que macOS fa servir per a Siri o el seu dictat. Veu també la pot fer servir, a més de les tecles de dalt. Quan tanques Veu, torna a ser de macOS.";
+
+/* Who is speaking, and transcribing again (0.13) */
+"Mark who is speaking (Speaker 1, Speaker 2…)" = "Marca qui parla (Persona 1, Persona 2…)";
+"For meetings and classes with questions. After you stop, Veu tells the voices apart on this Mac. It doesn't know whose they are, so put the names in yourself. People far from the microphone or talking at once can be mixed up. Needs about 22 MB of models, downloaded once from Hugging Face." = "Per a reunions i classes amb preguntes. Quan atures la gravació, Veu separa les veus en aquest Mac. No sap de qui són, així que els noms els poses tu. Es pot confondre amb gent que és lluny del micròfon o que parla alhora. Necessita uns 22 MB de models, que es baixen un sol cop de Hugging Face.";
+"Getting the voice models…" = "S'estan baixant els models de veu…";
+"Couldn't download the voice models." = "No s'han pogut baixar els models de veu.";
+"Try again" = "Torna-ho a provar";
+"Transcribe again" = "Torna a transcriure";
+"Transcribe again listens to the saved audio once more, with the settings you have now. It takes a few minutes and keeps your Mac busy." = "Torna a transcriure escolta un altre cop l'àudio desat, amb la configuració que tens ara. Triga uns minuts i fa treballar força el Mac.";
+"Transcribe this lecture again?" = "Vols tornar a transcriure aquesta classe?";
+"The new text takes the place of the old one, which goes to the Trash with any changes you made in it." = "El text nou substitueix l'antic, que va a la Paperera amb els canvis que hi hagis fet.";
+"Couldn't transcribe it again; the old text is still there" = "No s'ha pogut tornar a transcriure; el text antic continua allà";
+"Speaker %@:" = "Persona %@:";
+"Speaker numbers start again here." = "Aquí els números de les persones tornen a començar.";
+"Cancel" = "Cancel·la";

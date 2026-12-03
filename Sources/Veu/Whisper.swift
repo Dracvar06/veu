@@ -153,6 +153,9 @@ final class Whisper {
         return best
     }
 
+    /// Only for comparing in a test (`--segments … --old`).
+    static var oldWay = false
+
     struct WordConfidence { var word: String; var p: Float }
     /// Set on `queue` by each real transcription.
     private var lastRunWords: [WordConfidence] = []
@@ -160,18 +163,46 @@ final class Whisper {
     private(set) var lastWords: [WordConfidence] = []
 
     /// A piece of a long recording, with times in seconds from the start of `samples`.
-    struct Segment { let start: Double; let end: Double; let text: String }
+    struct Segment { let start: Double; let end: Double; let text: String; var speaker: Int? = nil }
 
     /// For lectures: transcribes with timestamps. Calls `done` on the main thread.
     func transcribeSegments(samples: [Float], language: String, candidates: [String], prompt: String?,
                             done: @escaping (_ segments: [Segment], _ language: String) -> Void) {
         queue.async {
             let start = Date()
-            let (segments, used) = self.runSegments(samples: samples, language: language, candidates: candidates,
+            var (segments, used) = self.runSegments(samples: samples, language: language, candidates: candidates,
                                                     prompt: prompt, timestamps: true)
+            // Still stuck on a sentence somewhere? Listen to that part again on its own, more carefully.
+            for range in Self.oldWay ? [] : Self.stuckParts(segments).reversed() {
+                let from = segments[range.lowerBound].start, to = segments[range.upperBound - 1].end
+                let a = max(0, Int(from * 16_000)), b = min(samples.count, Int(to * 16_000))
+                guard b - a > 16_000 else { continue }
+                let again = self.runSegments(samples: Array(samples[a..<b]) + [Float](repeating: 0, count: 16_000), language: used,
+                                             candidates: candidates, prompt: nil, timestamps: true, careful: true).0
+                    .map { Segment(start: $0.start + from, end: min(to, $0.end + from), text: $0.text) }
+                let better = Self.stuckParts(again).isEmpty && !again.isEmpty
+                Log.write("lecture: repeated sentence at \(Int(from))-\(Int(to)) s, listened again: \(better ? "fixed" : "still unclear")")
+                // Nothing better: the sentence once, instead of many times.
+                let once = segments[range.lowerBound]
+                segments.replaceSubrange(range, with: better ? again : [Segment(start: once.start, end: to, text: once.text)])
+            }
             Log.write("lecture chunk: \(samples.count / 16000) s of audio in \(Int(Date().timeIntervalSince(start))) s, \(segments.count) segments, lang=\(used)")
             DispatchQueue.main.async { done(segments, used) }
         }
+    }
+
+    /// Where the same sentence comes three or more times in a row (Whisper got stuck, nobody talks like that).
+    static func stuckParts(_ segments: [Segment]) -> [Range<Int>] {
+        let plain = segments.map { $0.text.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }.trimmingCharacters(in: .whitespaces) }
+        var found: [Range<Int>] = [], i = 0
+        while i < plain.count {
+            var j = i + 1
+            while j < plain.count, plain[j] == plain[i] { j += 1 }
+            // A short "no, no, no" or "yeah, yeah" is real: those need more.
+            if !plain[i].isEmpty, j - i >= (plain[i].split(separator: " ").count >= 3 ? 3 : 6) { found.append(i..<j) }
+            i = j
+        }
+        return found
     }
 
     /// Must run on `queue`.
@@ -184,10 +215,11 @@ final class Whisper {
 
     /// Must run on `queue`.
     private func runSegments(samples: [Float], language requested: String, candidates: [String],
-                             prompt: String?, timestamps: Bool, preview: Bool = false) -> ([Segment], String) {
+                             prompt: String?, timestamps: Bool, preview: Bool = false, careful: Bool = false) -> ([Segment], String) {
         guard let context, samples.count >= 1600 else { return ([], requested) }
         let language = requested == "auto" ? detectLanguage(samples, candidates: candidates) : requested
-        var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
+        var params = whisper_full_default_params(careful ? WHISPER_SAMPLING_BEAM_SEARCH : WHISPER_SAMPLING_GREEDY)
+        if careful { params.beam_search.beam_size = 5 }
         params.n_threads = threads
         params.translate = false
         params.no_context = true
@@ -216,7 +248,16 @@ final class Whisper {
         }
         params.language = UnsafePointer(langC)
         params.detect_language = false
-        if let promptC { params.initial_prompt = UnsafePointer(promptC) }
+        // Each 30-second window would get the text of the one before as a hint. Once a sentence repeats, that hint keeps it
+        // repeating and the real words are lost for minutes. So the only hint is your word list, for every window.
+        if !Self.oldWay { params.n_max_text_ctx = 0 }
+        if let promptC, Self.oldWay {
+            params.initial_prompt = UnsafePointer(promptC)
+        } else if let promptC {
+            params.initial_prompt = UnsafePointer(promptC)
+            params.carry_initial_prompt = true
+            params.n_max_text_ctx = max(1, whisper_token_count(context, promptC)) + 2
+        }
 
         let status = samples.withUnsafeBufferPointer { buffer in
             whisper_full(context, params, buffer.baseAddress, Int32(buffer.count))

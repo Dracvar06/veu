@@ -46,3 +46,13 @@ SOFTWARE.
 
 Licensed under the Apache License v2.0 with LLVM Exceptions.
 See https://llvm.org/LICENSE.txt for the full text.
+
+## FluidAudio (cut down), fastcluster, VBx
+
+`Vendor/FluidAudio` is part of FluidAudio 0.18.5 by Fluid Inference, Apache License 2.0, changed as its README says. It includes fastcluster
+and a port of VBx. The licence texts are in that folder, and in the app under `Contents/Resources/Licenses`.
+
+## Voice models (downloaded only if you turn on "Mark who is speaking")
+
+speaker-diarization-coreml by Fluid Inference, Core ML conversions of pyannote's speaker-diarization-community-1 with WeSpeaker embeddings and
+PLDA parameters from BUT Speech@FIT. CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).

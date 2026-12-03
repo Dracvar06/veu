@@ -22,6 +22,8 @@ mkdir -p $APP/Contents/MacOS $APP/Contents/Resources $APP/Contents/Frameworks
 cp .build/release/Veu $APP/Contents/MacOS/Veu
 cp Resources/Info.plist $APP/Contents/Info.plist
 cp -R Resources/*.lproj $APP/Contents/Resources/
+mkdir -p $APP/Contents/Resources/Licenses  # of the code that comes with Veu
+cp Vendor/FluidAudio/{README.md,LICENSE,fastcluster-LICENSE.md,vbx-LICENSE.md,voice-models-NOTICE.md} $APP/Contents/Resources/Licenses/
 # Icon: Resources/Veu.icon (Icon Composer) compiled to the macOS 26+ glass icon when Xcode is
 # installed; otherwise the flat Resources/AppIcon.icns copy.
 if xcrun --find actool >/dev/null 2>&1 && xcrun actool Resources/Veu.icon --compile $APP/Contents/Resources \
