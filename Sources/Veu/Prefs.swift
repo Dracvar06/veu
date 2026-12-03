@@ -106,6 +106,11 @@ final class Prefs: ObservableObject {
     @Published var askOnline: Bool { didSet { d.set(askOnline, forKey: "askOnline") } }
     /// GLM online may ask for a picture of the screen when a question needs it.
     @Published var askSeesScreen: Bool { didSet { d.set(askSeesScreen, forKey: "askSeesScreen") } }
+    /// Your own assistant (AskTools): whether GLM may ask it, its address and what you call it.
+    @Published var askAssistant: Bool { didSet { d.set(askAssistant, forKey: "askAssistant") } }
+    @Published var assistantURL: String { didSet { d.set(assistantURL, forKey: "assistantURL") } }
+    @Published var assistantName: String { didSet { d.set(assistantName, forKey: "assistantName") } }
+    var assistant: Assistant? { askAssistant ? Assistant(name: assistantName, address: assistantURL) : nil }
     /// "Make it shorter" changes the selected text at once (off: shows it in the card first).
     @Published var askReplaces: Bool { didSet { d.set(askReplaces, forKey: "askReplaces") } }
     @Published var keepConversations: Bool { didSet { d.set(keepConversations, forKey: "keepConversations") } }
@@ -205,6 +210,9 @@ final class Prefs: ObservableObject {
         askModel = d.string(forKey: "askModel") ?? Ollama.askRecommended
         askOnline = d.bool(forKey: "askOnline")
         askSeesScreen = d.bool(forKey: "askSeesScreen")
+        askAssistant = d.bool(forKey: "askAssistant")
+        assistantURL = d.string(forKey: "assistantURL") ?? ""
+        assistantName = d.string(forKey: "assistantName") ?? ""
         askReplaces = d.object(forKey: "askReplaces") as? Bool ?? true
         keepConversations = d.object(forKey: "keepConversations") as? Bool ?? true
         styles = Self.load("styles") ?? Self.builtInStyles
@@ -329,7 +337,7 @@ final class Prefs: ObservableObject {
     func resetAll() {
         for key in ["shortcuts", "language", "autoLanguages", "languageBoosts", "mainLanguage", "mainLanguageBoost", "aiModel", "styles", "defaultStyle", "removeFillers",
                     "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "echoAlwaysReady", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
-                    "keepLectureAudio", "lectureContinueMinutes", "askModel", "askOnline", "askSeesScreen", "askReplaces", "keepConversations"] {
+                    "keepLectureAudio", "lectureContinueMinutes", "askModel", "askOnline", "askSeesScreen", "askAssistant", "assistantURL", "assistantName", "askReplaces", "keepConversations"] {
             d.removeObject(forKey: key)
         }
         lectureFolder = Self.defaultLectureFolder
@@ -343,6 +351,9 @@ final class Prefs: ObservableObject {
         askModel = Ollama.askRecommended
         askOnline = false
         askSeesScreen = false
+        askAssistant = false
+        assistantURL = ""
+        assistantName = ""
         askReplaces = true
         keepConversations = true
         styles = Self.builtInStyles

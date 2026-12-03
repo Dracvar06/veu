@@ -522,6 +522,7 @@ struct AIPane: View {
     @ObservedObject var state: SettingsState
 
     @State private var hasKey: Bool?
+    @State private var hasAssistantKey: Bool?
 
     var body: some View {
         PaneHeader(title: L("AI"), subtitle: L("Optional. A small local model tidies your dictations, and Ask Veu answers questions and changes text."))
@@ -564,6 +565,18 @@ struct AIPane: View {
                         Button("Open System Settings") { ScreenLook.openSystemSettings() }
                     }
                 }
+                Toggle("Let it ask your own assistant", isOn: $prefs.askAssistant)
+                Hint(text: L("Only if you run one yourself, for example on a home server: it can then answer about your calendar, email or plans. Its answers are sent to Hetzner with your question. The README explains how to connect one."))
+                if prefs.askAssistant {
+                    TextField("Name", text: $prefs.assistantName, prompt: Text("Name")).frame(maxWidth: 200)
+                    TextField("Address", text: $prefs.assistantURL, prompt: Text(verbatim: "http://my-server:8790/ask"))
+                    if prefs.assistant == nil {
+                        Text("Write its address. It can start with http:// only on your own network or Tailscale; anywhere else it needs https://.").font(.callout).foregroundStyle(.secondary)
+                    } else if hasAssistantKey == false {
+                        Text("Store its key once: run this in Terminal and paste the key when it asks.")
+                        Text(Assistant.keyCommand).font(.callout.monospaced()).textSelection(.enabled)
+                    }
+                }
                 if hasKey == false {
                     Text("No key stored yet, so the model below answers. Run this in Terminal and paste your Hetzner key when it asks:")
                     Text(OnlineAI.keyCommand).font(.callout.monospaced()).textSelection(.enabled)
@@ -585,7 +598,10 @@ struct AIPane: View {
                 Text("To get it, run this in Terminal:  ollama pull \(Ollama.askRecommended)").font(.callout.monospaced()).textSelection(.enabled)
             }
         }
-        .onAppear { OnlineAI.hasKey { hasKey = $0 } }
+        .onAppear {
+            OnlineAI.hasKey { hasKey = $0 }
+            Assistant.hasKey { hasAssistantKey = $0 }
+        }
         Card {
             Text("What the AI does").font(.headline)
             Label("Tidies each dictation in the style you chose for that app (Writing tab).", systemImage: "text.badge.checkmark")

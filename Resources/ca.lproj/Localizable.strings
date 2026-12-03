@@ -286,3 +286,12 @@
 "macOS doesn't let Veu see the screen yet. Allow it, then open Veu again." = "macOS encara no deixa que Veu vegi la pantalla. Permet-ho i torna a obrir Veu.";
 "Open System Settings" = "Obre la Configuració del Sistema";
 "To look at your screen, allow Veu in System Settings › Privacy & Security › Screen & System Audio Recording, then open Veu again." = "Perquè pugui mirar la pantalla, permet Veu a Configuració del Sistema › Privadesa i seguretat › Gravació de pantalla i àudio del sistema, i torna a obrir Veu.";
+
+/* Your own assistant (0.11) */
+"Let it ask your own assistant" = "Deixa que pregunti al teu propi assistent";
+"Only if you run one yourself, for example on a home server: it can then answer about your calendar, email or plans. Its answers are sent to Hetzner with your question. The README explains how to connect one." = "Només si en tens un de teu, per exemple en un servidor a casa: així pot respondre sobre el teu calendari, el correu o els plans. Les seves respostes s'envien a Hetzner amb la pregunta. El README explica com connectar-ne un.";
+"Assistant" = "Assistent";
+"Name" = "Nom";
+"Address" = "Adreça";
+"Write its address. It can start with http:// only on your own network or Tailscale; anywhere else it needs https://." = "Escriu-ne l'adreça. Només pot començar per http:// a la teva xarxa o a Tailscale; a qualsevol altre lloc cal https://.";
+"Store its key once: run this in Terminal and paste the key when it asks." = "Desa'n la clau un sol cop: executa això al Terminal i enganxa-hi la clau quan te la demani.";

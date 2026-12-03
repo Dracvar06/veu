@@ -35,6 +35,10 @@ if let question = arg(after: "--ask") {
     let online = (app?.bool(forKey: "askOnline") ?? false) && !args.contains("--local")
     let screen = arg(after: "--screen")  // a picture used instead of the real screen
     if let screen { ScreenLook.picture = { try? Data(contentsOf: URL(fileURLWithPath: screen)) } }
+    // Your assistant is told it's a test, so it can leave it out of its memory.
+    let address = arg(after: "--assistant") ?? (app?.bool(forKey: "askAssistant") == true ? app?.string(forKey: "assistantURL") : nil)
+    let assistant = address.flatMap { Assistant(name: app?.string(forKey: "assistantName") ?? "", address: $0) }
+    Assistant.isTest = true
     var questions = [question]
     for (i, a) in args.enumerated() where a == "--then" && i + 1 < args.count { questions.append(args[i + 1]) }
     var turns: [AskTurn] = []
@@ -42,10 +46,10 @@ if let question = arg(after: "--ask") {
         func next() {
             guard turns.count < questions.count else { return done() }
             let q = questions[turns.count], sel = turns.isEmpty ? selected : nil, start = Date()
-            AskVeu.answer(q, selection: sel, earlier: turns, online: online, canSee: screen != nil, model: model, small: small) { answer, source in
+            AskVeu.answer(q, selection: sel, earlier: turns, online: online, canSee: screen != nil, assistant: assistant, model: model, small: small) { answer, source in
                 let (text, change) = Ollama.splitChange(answer ?? "(no answer)")
-                print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(source == .mac ? "this Mac: " + model : source == .online ? "online" : "online, LOOKED AT THE SCREEN") | \(change ? "CHANGES THE TEXT" : "answer") | \(text)")
-                turns.append(AskTurn(question: q, selection: sel, answer: text, online: source != .mac, change: change))
+                print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(!source.online ? "this Mac: " + model : "online" + (source.sawScreen ? ", LOOKED AT THE SCREEN" : "") + (source.assistant.map { ", ASKED \($0)" } ?? "")) | \(change ? "CHANGES THE TEXT" : "answer") | \(text)")
+                turns.append(AskTurn(question: q, selection: sel, answer: text, online: source.online, change: change))
                 next()
             }
         }
@@ -1212,6 +1216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.indicator.show(.writing)
         AskVeu.answer(question, selection: isNew ? selected : nil, earlier: earlier,
                       online: self.prefs.askOnline, canSee: self.prefs.askSeesScreen,
+                      assistant: self.prefs.assistant,
                       model: self.askModel, small: self.prefs.aiModel) { answer, source in
             self.session = .idle
             self.scheduleIdleUnload()
@@ -1229,8 +1234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // A translation of the selected text is always a new version of it, marked or not.
             let change = selected != nil && (reply.change || Ollama.translationTarget(in: question) != nil)
             self.conversation.turns.append(AskTurn(question: question, selection: isNew ? selected : nil,
-                                                   answer: reply.text, online: source != .mac, change: change,
-                                                   sawScreen: source == .onlineWithScreen))
+                                                   answer: reply.text, online: source.online, change: change,
+                                                   sawScreen: source.sawScreen, assistant: source.assistant))
             if self.prefs.keepConversations { ConversationStore.shared.save(self.conversation) }
             self.askedAboutSelection = selected != nil
             let showCard = {

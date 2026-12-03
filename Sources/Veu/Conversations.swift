@@ -15,6 +15,8 @@ struct AskTurn: Codable, Identifiable, Equatable {
     var change: Bool?
     /// True if a picture of the screen was sent with it (the picture itself isn't kept).
     var sawScreen: Bool?
+    /// The name of your own assistant, if it was asked for this.
+    var assistant: String?
 }
 
 /// A question and its follow-ups.

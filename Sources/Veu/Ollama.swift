@@ -123,17 +123,17 @@ enum Ollama {
     private static let earlierLimit = 12_000
 
     /// What Ask Veu sends to the model, on this Mac or online.
-    /// `canSee`: the model may ask for a picture of the screen.
-    static func askMessages(_ question: String, selection: String?, earlier: [AskTurn] = [], canSee: Bool = false) -> [[String: String]] {
+    /// `canSee`: the model may ask for a picture of the screen. `assistant`: the name of your own one, if it may ask it.
+    static func askMessages(_ question: String, selection: String?, earlier: [AskTurn] = [], canSee: Bool = false, assistant: String? = nil) -> [[String: String]] {
         let now = Date().formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute().locale(Locale(identifier: "en_GB")))
         let system = """
             You are Veu, a helpful assistant on the user's Mac. It is now \(now). You can't browse the web, and you have no \
-            access to the user's apps, calendar, messages or files. Answer in the language the user \
+            access to the user's apps, \(assistant == nil ? "calendar, " : "")messages or files. Answer in the language the user \
             speaks (Catalan, Spanish or English) unless they ask for another one. Be short: a few \
             sentences unless they ask for more. Plain text only: no Markdown, no tables, no headings. \
             If you're not sure about a fact, say so instead of guessing. If they ask you to do something \
             on the Mac (set a timer, send a message, open an app), say you can't and that Siri can.
-
+            \(assistant.map(assistantRules) ?? "")
             Sometimes the user has selected text. Then the request is one of two kinds:
             - A change to that text (translate it, fix it, shorten it, make it more formal, turn it into a \
             list, add a greeting...). Reply with \(changeMark) on the first line and, below it, only the whole new \
@@ -180,6 +180,16 @@ enum Ollama {
         }
         return [["role": "system", "content": system]] + past + [["role": "user", "content": user]]
     }
+
+    private static func assistantRules(_ name: String) -> String { """
+
+        \(name) is the user's personal assistant, and you can ask it with \(Assistant.toolName). Use it for everything about the \
+        user's own life: what they have to do, when something is, classes, exams, email, whether someone wrote back, \
+        menus, the weather, reminders, and noting down what they did or didn't do. Never guess those things, and never say \
+        something is saved or noted unless \(name) said so. Then reply in your own words, with the facts \(name) gave. \
+        Don't use it for general knowledge, for explaining things, or for changing selected text.
+
+        """ }
 
     private static func asked(_ question: String, about selection: String) -> String {
         "Selected text:\n<text>\n\(selection)\n</text>\n\nRequest: \(question)"

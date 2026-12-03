@@ -22,6 +22,7 @@ Everything runs on your Mac. No account, no subscription, nothing sent anywhere 
   - **Ask about what you see** ("what's this error?"). Only with *Online*, and only if you turn it on in Settings › AI: when a question can't be answered without it, Veu sends one picture of the screen you're on. The card says so.
   - **Follow-ups:** while the card is open, talk or write again to go on ("i la de Suècia?"). Past conversations are in Settings › Conversations, where you can search, continue, copy or delete them.
   - **Two ways to answer:** *On this Mac* (the default) or *Online*, where `GLM-5.3-Flash` answers from your own Hetzner account and uses no memory. **Online sends your question, any selected text and the earlier messages of that conversation to Hetzner.** The card always says where the answer came from, and without internet or a key the model on your Mac answers instead.
+  - **Connect your own assistant** (optional, off by default, only with *Online*). If you run a personal assistant on your own machine, Ask Veu can pass it the questions about your life ("what do I have tomorrow?") and show what it says. See [Connect your own assistant](#optional-connect-your-own-assistant).
 - **Lecture mode.** Record a whole class from the menu-bar icon. Veu transcribes it in five-minute pieces *while* it records, so a timestamped Markdown transcript (and, if you want, a small audio file) is ready seconds after you stop. Nothing is uploaded, unlike cloud note-takers. Built so a class is never lost:
   - closing the lid pauses the lecture (what was said so far is transcribed first); when you open it, Veu asks *Resume* or *Stop & save* instead of recording somewhere else by itself,
   - the audio is saved to disk as it's recorded, in a format that survives even a crash, and an unfinished lecture is finished from it the next time Veu opens,
@@ -88,12 +89,34 @@ and choose it in Settings › AI. We tested small models on Catalan, Spanish and
 
 Veu starts loading the model the moment you press the keys (while you're still talking) and frees its memory as soon as it has answered, so it uses memory only for the few seconds you're dictating. If it's slow or changes too much, Veu pastes what you said instead. Apple's built-in on-device model was also tested and isn't used: it doesn't support Catalan and translated text into Spanish.
 
+### Optional: Connect your own assistant
+
+Skip this unless you already run a personal assistant, such as a bot on a home server. Veu doesn't include one.
+
+Ask Veu can pass it questions about your life and show the answer. In Settings › AI choose *Online*, turn on *Let it ask your own assistant*, and give it a name and an address. Store its key once:
+
+```
+security add-generic-password -U -a "$USER" -s veu-assistant -w
+```
+
+Your assistant needs to answer one kind of request:
+
+```
+POST <address>
+Authorization: Bearer <key>
+{"text": "a complete question", "said": "your exact words"}
+
+200  {"reply": "plain text"}
+```
+
+Test runs (`Veu --ask`) add `"test": true`, so your assistant can avoid saving anything. `http://` works only inside private networks (home or Tailscale); anywhere else use `https://`. On a home network, plain `http://` isn't encrypted, so Tailscale or `https://` is better.
+
 ## Privacy
 
 - Audio is recorded only while you hold the keys (or while hands-free or a lecture is on). The macOS orange microphone dot shows exactly when.
 - Lecture transcripts and audio are saved only in the folder you choose. Ask before you record other people: many schools and countries require permission.
 - Speech is turned into text on your Mac by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). The optional AI runs in Ollama, also on your Mac, with one exception you have to turn on yourself:
-- **Ask Veu set to *Online*** (Settings › AI, off by default) sends the text of your question, any text you had selected and the earlier messages of that conversation to Hetzner's inference API (`inference.hetzner.com`) with your own key. If you also turn on *Let it look at the screen*, questions that need it send one picture of the screen you're on, **with everything visible on it**; the picture is never saved on your Mac. It never sends audio, dictations or lectures. The key is read from your Mac's Keychain and is never written to a file or the log. Store it with `security add-generic-password -U -a "$USER" -s veu-glm -w`, which asks for the key so it stays out of your shell history.
+- **Ask Veu set to *Online*** (Settings › AI, off by default) sends the text of your question, any text you had selected and the earlier messages of that conversation to Hetzner's inference API (`inference.hetzner.com`) with your own key. If you also turn on *Let it look at the screen*, questions that need it send one picture of the screen you're on, **with everything visible on it**; the picture is never saved on your Mac. If you also connect your own assistant, Veu sends your question to the address you gave, and what it answers may go to Hetzner as part of that conversation. It never sends audio, dictations or lectures. The key is read from your Mac's Keychain and is never written to a file or the log. Store it with `security add-generic-password -U -a "$USER" -s veu-glm -w`, which asks for the key so it stays out of your shell history.
 - Apart from that, the only network connection Veu ever makes is the one-time model download from Hugging Face.
 - Veu keeps a small log of timings (`~/Library/Logs/Veu.log`), never what you said. The Recent list (last 10 dictations) is stored in `~/Library/Application Support/Veu/history.json`; turn it off in Settings › General and it's deleted. Ask Veu's last 200 conversations (with any text you had selected) are in `conversations.json` in the same folder; turn saving off or delete them in Settings › Conversations.
 
