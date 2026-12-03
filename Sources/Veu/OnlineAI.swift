@@ -166,7 +166,7 @@ enum AskVeu {
             }
         }
         guard online else { return local() }
-        let tools = [assistant?.tool(said: question)].compactMap { $0 }
+        let tools = [assistant?.tool(said: question, alone: selection == nil && earlier.allSatisfy { $0.assistant != nil })].compactMap { $0 }
         let messages = Ollama.askMessages(question, selection: selection, earlier: earlier, canSee: canSee, assistant: tools.isEmpty ? nil : assistant?.name)
         OnlineAI.chat(messages: messages, tools: tools) { reply, used in
             guard let reply else { return local() }

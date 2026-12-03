@@ -53,22 +53,25 @@ struct Assistant {
         }
     }
 
-    /// `said`: your own words, for when the assistant writes something down.
-    func tool(said: String) -> AskTool {
+    /// `said`: your own words, for when the assistant writes something down. `alone`: they make sense without anything else
+    /// (no selected text, and any earlier messages were the assistant's, which remembers them).
+    func tool(said: String, alone: Bool) -> AskTool {
         AskTool(
             name: Self.toolName,
             description: "Ask \(name), the user's personal assistant. It may see their calendar, email, plans, menus and the "
-                + "weather, and it may save reminders and notes about what they did. It says so if it can't do something.",
+                + "weather, save reminders and notes about what they did, and change or undo changes in their plan. It says so if it can't do something.",
             properties: ["question": ["type": "string",
-                                      "description": "One complete question or request in the user's language, clear without the rest of this conversation"],
+                                      "description": "The request in the user's own words, with every number and name exactly as they said it (5.12 may be a problem, not a date). Only add what's missing from earlier in this conversation"],
                          "show_as_is": ["type": "boolean",
                                         "description": "true (usual) if \(name)'s answer is all the user needs; it's faster. false if you must do something with it: write a message, compare, calculate, translate"]],
             required: ["question", "show_as_is"]
         ) { args, done in
-            guard let question = args["question"] as? String, !question.isEmpty else { return done(.forModel("No question given.")) }
+            // Your words as they are, when nothing has to be added or left out: the model once turned "5.12" into a date.
+            let exact = alone && args["show_as_is"] as? Bool == true
+            guard let question = exact ? said : args["question"] as? String, !question.isEmpty else { return done(.forModel("No question given.")) }
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
-            req.timeoutInterval = 45
+            req.timeoutInterval = 90  // changing a plan can take half a minute
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if let key = OnlineAI.keychain(Self.keyService) { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
             var body: [String: Any] = ["text": question, "said": said]
@@ -76,14 +79,15 @@ struct Assistant {
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
             let start = Date()
             let limits = URLSessionConfiguration.ephemeral
-            limits.timeoutIntervalForResource = 45
+            limits.timeoutIntervalForResource = 90
             let session = URLSession(configuration: limits)
             session.dataTask(with: req) { data, response, error in
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
                 Log.write("ai ask assistant in \(Int(Date().timeIntervalSince(start) * 1000)) ms, http=\(code)\(error.map { ", error \(($0 as NSError).code)" } ?? "")")
                 if code == 200, let reply = json?["reply"] as? String {
-                    return done(args["show_as_is"] as? Bool == true ? .answer(reply) : .forModel("\(name) answered:\n\(reply)"))
+                    // A line with ✏️ is the assistant's list of what it changed: you always see that whole.
+                    return done(args["show_as_is"] as? Bool == true || reply.contains("✏️") ? .answer(reply) : .forModel("\(name) answered:\n\(reply)"))
                 }
                 let guess = "Tell the user so, and don't guess the answer."
                 if (error as? URLError)?.code == .timedOut {

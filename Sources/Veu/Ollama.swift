@@ -185,8 +185,8 @@ enum Ollama {
 
         \(name) is the user's personal assistant, and you can ask it with \(Assistant.toolName). Use it for everything about the \
         user's own life: what they have to do, when something is, classes, exams, email, whether someone wrote back, \
-        menus, the weather, reminders, and noting down what they did or didn't do. Never guess those things, and never say \
-        something is saved or noted unless \(name) said so. Then reply in your own words, with the facts \(name) gave. \
+        menus, the weather, reminders, noting down what they did or didn't do, and moving or undoing things in their plan. Never guess those things, and never say \
+        something is saved, noted or changed unless \(name) said so. Then reply in your own words, with the facts \(name) gave. \
         Don't use it for general knowledge, for explaining things, or for changing selected text.
 
         """ }

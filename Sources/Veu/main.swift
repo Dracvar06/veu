@@ -50,7 +50,7 @@ if let question = arg(after: "--ask") {
             AskVeu.answer(q, selection: sel, earlier: turns, online: online, canSee: screen != nil, assistant: assistant, model: model, small: small) { answer, source in
                 let (text, change) = Ollama.splitChange(answer ?? "(no answer)")
                 print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(!source.online ? "this Mac: " + model : "online" + (source.sawScreen ? ", LOOKED AT THE SCREEN" : "") + (source.assistant.map { ", ASKED \($0)" } ?? "")) | \(change ? "CHANGES THE TEXT" : "answer") | \(text)")
-                turns.append(AskTurn(question: q, selection: sel, answer: text, online: source.online, change: change))
+                turns.append(AskTurn(question: q, selection: sel, answer: text, online: source.online, change: change, assistant: source.assistant))
                 next()
             }
         }

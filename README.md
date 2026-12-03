@@ -111,6 +111,8 @@ Authorization: Bearer <key>
 200  {"reply": "plain text"}
 ```
 
+If the reply has a line with ✏️ (a list of what it changed), Veu shows the reply exactly as it is. It waits up to 90 seconds.
+
 Test runs (`Veu --ask`) add `"test": true`, so your assistant can avoid saving anything. `http://` works only inside private networks (home or Tailscale); anywhere else use `https://`. On a home network, plain `http://` isn't encrypted, so Tailscale or `https://` is better.
 
 ## Privacy
