@@ -33,6 +33,8 @@ if let question = arg(after: "--ask") {
     let big = arg(after: "--model") ?? app?.string(forKey: "askModel") ?? Ollama.askRecommended
     let model = big.isEmpty ? small : big
     let online = (app?.bool(forKey: "askOnline") ?? false) && !args.contains("--local")
+    let screen = arg(after: "--screen")  // a picture used instead of the real screen
+    if let screen { ScreenLook.picture = { try? Data(contentsOf: URL(fileURLWithPath: screen)) } }
     var questions = [question]
     for (i, a) in args.enumerated() where a == "--then" && i + 1 < args.count { questions.append(args[i + 1]) }
     var turns: [AskTurn] = []
@@ -40,29 +42,15 @@ if let question = arg(after: "--ask") {
         func next() {
             guard turns.count < questions.count else { return done() }
             let q = questions[turns.count], sel = turns.isEmpty ? selected : nil, start = Date()
-            AskVeu.answer(q, selection: sel, earlier: turns, online: online, model: model, small: small) { answer, online in
-                print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(online ? "online" : "this Mac: " + model) | \(answer ?? "(no answer)")")
-                turns.append(AskTurn(question: q, selection: sel, answer: answer ?? "", online: online))
+            AskVeu.answer(q, selection: sel, earlier: turns, online: online, canSee: screen != nil, model: model, small: small) { answer, source in
+                let (text, change) = Ollama.splitChange(answer ?? "(no answer)")
+                print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(source == .mac ? "this Mac: " + model : source == .online ? "online" : "online, LOOKED AT THE SCREEN") | \(change ? "CHANGES THE TEXT" : "answer") | \(text)")
+                turns.append(AskTurn(question: q, selection: sel, answer: text, online: source != .mac, change: change))
                 next()
             }
         }
         next()
     }
-}
-
-// `Veu --edit "instruction" "text"`: what Fn+Option does with selected text (needs Ollama).
-if let instruction = arg(after: "--edit"), let text = arg(after: instruction) {
-    print("translate to:", Ollama.translationTarget(in: instruction) ?? "-", "| text is:", Ollama.languageName(of: text) ?? "?")
-    let done = DispatchSemaphore(value: 0)
-    DispatchQueue.main.async {
-        let model = UserDefaults(suiteName: "local.veu.app")?.string(forKey: "aiModel") ?? Prefs.shared.aiModel
-        Ollama.command(instruction, selection: text, model: model) { result in
-            print(result ?? "(no answer)")
-            done.signal()
-        }
-    }
-    DispatchQueue.global().async { done.wait(); exit(0) }
-    RunLoop.main.run()
 }
 
 // `Veu --join previous.md part.md`: adds a lecture part to the end of another (files are changed!).
@@ -105,6 +93,61 @@ if let tab = arg(after: "--render-pane"), let out = arg(after: tab) {
             host.cacheDisplay(in: host.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
         }
+    }
+    exit(0)
+}
+
+// `Veu --type-test`: writes in the card's text box with key events sent only to Veu's own window.
+// Borrows the keyboard for about 3 seconds, so it refuses if you used the Mac in the last 30.
+if args.contains("--type-test") {
+    MainActor.assumeIsolated {
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        guard idle > 30 else { print("in use (\(Int(idle)) s ago): not run"); exit(2) }
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.finishLaunching()
+        let wait = { (s: Double) in
+            let end = Date().addingTimeInterval(s)
+            while Date() < end {
+                if let e = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
+            }
+        }
+        wait(1)
+        let frontApp = { NSWorkspace.shared.frontmostApplication?.localizedName ?? "?" }
+        let front = frontApp()
+        print("before: in front:", front, "| Veu active:", NSApp.isActive)
+        let indicator = Indicator()
+        var sent: [String] = []
+        indicator.model.onSend = { sent.append(indicator.model.draft); indicator.model.draft = "" }
+        indicator.show(.answer("", canReplace: false))
+        wait(0.5)
+        print("card open: in front:", frontApp(), "| Veu active:", NSApp.isActive)
+        indicator.startTyping()
+        wait(0.7)
+        print("writing: has the keyboard:", indicator.isTyping, "| in front:", frontApp(), "| Veu active:", NSApp.isActive)
+        func key(_ chars: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+            guard let w = NSApp.keyWindow else { return print("no key window") }
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: w.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                                            isARepeat: false, keyCode: code) { NSApp.sendEvent(e) }
+            }
+            wait(0.05)
+        }
+        for (c, code) in [("h", 4), ("o", 31), ("l", 37), ("a", 0)] as [(String, UInt16)] { key(c, code) }
+        print("typed:", indicator.model.draft)
+        key("\r", 36, .shift)
+        key("x", 7)
+        print("after Shift+Return:", indicator.model.draft.debugDescription, "| sent so far:", sent.count)
+        key("\r", 36)
+        print("after Return, sent:", sent, "| box empty:", indicator.model.draft.isEmpty)
+        key("b", 11); key("a", 0, .command); key("c", 8)
+        print("⌘A then c:", indicator.model.draft)
+        indicator.show(.command)
+        wait(0.3)
+        print("while talking, has the keyboard:", indicator.isTyping)
+        indicator.hide()
+        wait(0.5)
+        print("closed: in front:", frontApp(), "| Veu active:", NSApp.isActive)
     }
     exit(0)
 }
@@ -203,7 +246,7 @@ if let out = arg(after: "--render-notch") {
         if args.contains("--answer") || args.contains("--ask-more") {  // Ask Veu; with --short one short answer
             model.asking = true
             model.askKeys = "fn ⌘"
-            model.answerSource = AskVeu.source(online: true)
+            model.answerSource = AskVeu.source(AskTurn(question: "", answer: "", online: true))
             model.turns = [AskTurn(question: "Quina és la capital de Noruega?", answer: "La capital de Noruega és Oslo.")]
             if !args.contains("--short") {
                 model.turns.append(AskTurn(question: "I quina diferència hi ha entre un condensador i una resistència?", answer: "Un condensador emmagatzema càrrega elèctrica entre dues plaques separades per un aïllant. Una resistència, en canvi, s'oposa al pas del corrent i converteix l'energia elèctrica en calor (llei d'Ohm: V = IR)."))
@@ -358,17 +401,6 @@ if let i = args.firstIndex(of: "--ai"), i + 3 < args.count {
     }
 }
 
-// `Veu --command MODEL "instruction" ["selected text"]`: command mode.
-if let i = args.firstIndex(of: "--command"), i + 2 < args.count {
-    runTest { done in
-        let start = Date()
-        Ollama.command(args[i + 2], selection: i + 3 < args.count ? args[i + 3] : nil, model: args[i + 1]) { out in
-            print("\(Int(Date().timeIntervalSince(start) * 1000)) ms | \(out ?? "(nothing)")")
-            done()
-        }
-    }
-}
-
 // `Veu --lecture file.wav`: lecture transcription (5-minute pieces, timestamps).
 if let path = arg(after: "--lecture") {
     let whisper = Whisper()
@@ -513,8 +545,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var targetApp: String?
     /// Its window title (a browser showing Gmail counts as email). Read on this Mac only.
     private var targetTitle: String?
-    /// Command mode: the text that was selected when you started.
-    private var selection: String?
+    /// Ask Veu: the text that was selected when you started.
+    private var selection: String? { didSet { indicator.model.aboutSelection = selection != nil } }
     private var lecture: LectureSession?
     private var lastLecture: URL?
     /// The last lecture you stopped and when, so starting again soon continues it.
@@ -561,13 +593,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         indicator.onReplace = { [weak self] in
             guard let self else { return }
             self.indicator.hide()
-            Paster.paste(self.cardText, smartSpace: false)  // replaces the text that's still selected
+            let text = self.cardText
+            // Once the card is gone, your app has the keyboard again and its text is still selected.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Paster.paste(text, smartSpace: false) }
         }
+        indicator.model.onSend = { [weak self] in self?.sendWritten() }
+        indicator.model.onType = { [weak self] in self?.indicator.startTyping() }
         AskVeu.onContinue = { [weak self] past in
             guard let self, self.session == .idle, !past.turns.isEmpty else { return }
             self.conversation = past
             self.askedAboutSelection = false
+            self.canEdit = false
+            self.selection = nil
             _ = self.backToAnswer()
+            self.indicator.startTyping()
         }
         hotkey.onPress = { [weak self] in self?.pressed($0) }
         hotkey.onRelease = { [weak self] in self?.released($0) }
@@ -672,7 +711,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if session == .recording(.handsFree) { finish() } else { start(.handsFree) }
         case .lecture:
             if lecture != nil { stopLecture() } else { startLecture() }
-        case .dictate, .command, .ask:
+        case .dictate, .ask:
             start(action)
         }
     }
@@ -787,10 +826,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             SettingsWindowController.shared.show(tab: .setup)
             return
         }
-        if action == .command, prefs.aiModel.isEmpty {
-            indicator.flash(L("Command mode needs an AI model (Settings › AI)"), seconds: 2.4)
-            return
-        }
         if action == .ask, askModel.isEmpty, !prefs.askOnline {
             indicator.flash(L("Ask Veu needs an AI model (Settings › AI)"), seconds: 2.4)
             return
@@ -811,12 +846,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         corrections.stop()
         targetApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         targetTitle = Paster.frontWindowTitle()
-        selection = nil
-        if action == .command || action == .ask { Paster.selectedText { [weak self] in self?.selection = $0 } }
+        wasTyping = indicator.isTyping
+        // (While you're writing in the card, the text selected in your app is the one from before.)
+        if !(action == .ask && wasTyping) { selection = nil }
+        if action == .ask, !wasTyping {
+            canEdit = Paster.canEditHere()
+            Paster.selectedText { [weak self] in self?.selection = $0 }
+        }
         // Load the AI model while you speak (it leaves memory right after it answers).
         if action == .ask {
             AskVeu.warm(online: prefs.askOnline, model: askModel)  // a big model takes a few seconds to load: start now
-        } else if !prefs.aiModel.isEmpty, action == .command || prefs.style(for: targetApp, title: targetTitle) != .exact {
+        } else if !prefs.aiModel.isEmpty, prefs.style(for: targetApp, title: targetTitle) != .exact {
             Ollama.warm(prefs.aiModel)
             // Long dictations: keep it loaded until you stop (each warm-up lasts 30 s).
             let model = prefs.aiModel
@@ -833,7 +873,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         indicator.model.pending = nil
         indicator.model.asking = action == .ask
         indicator.model.live = ""
-        indicator.show(action == .command || action == .ask ? .command : action == .handsFree ? .handsFree : .listening)
+        indicator.show(action == .ask ? .command : action == .handsFree ? .handsFree : .listening)
         if prefs.livePreview { startLivePreview() }
         if speakers, prefs.speakerMode == .mute {
             // After the start sound has played.
@@ -873,7 +913,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         scheduleIdleUnload()
         if action != .handsFree, Date().timeIntervalSince(startedAt) < 0.35 {  // a tap, not a dictation
             session = .idle
-            if action == .ask, backToAnswer() { return }
+            if action == .ask { return tappedAsk() }
             indicator.hide()
             return
         }
@@ -886,9 +926,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         session = .writing
         indicator.show(.writing)
-        if action == .command {
-            runCommand(samples)
-        } else if action == .ask {
+        if action == .ask {
             runAsk(samples)
         } else {
             runDictation(samples, style: prefs.style(for: targetApp, title: targetTitle))
@@ -1086,13 +1124,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Command mode: your spoken instruction is applied to the selected text (or writes new text).
     /// The model Ask Veu uses: the bigger one from Settings, or the small one if none is set.
     private var askModel: String { prefs.askModel.isEmpty ? prefs.aiModel : prefs.askModel }
 
     /// The conversation in the notch. Asking again while its card is open adds to it.
     private var conversation = Conversation()
     private var askedAboutSelection = false
+    /// The cursor was in a text box you can write in.
+    private var canEdit = false
+    /// The card had the keyboard when the keys went down.
+    private var wasTyping = false
+
+    /// A quick tap of the Ask keys: write instead of talking. Tap again to close.
+    private func tappedAsk() {
+        if wasTyping, indicator.model.draft.isEmpty { return indicator.hide() }
+        write()
+    }
+
+    /// Opens the card's text box (with the conversation, if one is open).
+    private func write() {
+        if !backToAnswer() {
+            indicator.model.asking = false
+            indicator.model.pending = nil
+            indicator.model.turns = []
+            indicator.model.askKeys = askKeys
+            indicator.show(.answer("", canReplace: false))
+        }
+        indicator.startTyping()
+    }
+
+    /// From the menu-bar icon.
+    @objc private func writeToVeu() {
+        guard session == .idle, lecture == nil else { return }
+        guard prefs.askOnline || !askModel.isEmpty else { return SettingsWindowController.shared.show(tab: .ai) }
+        if !indicator.isShowingAnswer { conversation = Conversation(); selection = nil; canEdit = Paster.canEditHere() }
+        // (After the menu has closed and given the keyboard back.)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.write() }
+    }
+
+    private func sendWritten() {
+        let question = indicator.model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard session == .idle, !question.isEmpty else { return }
+        session = .writing
+        indicator.model.draft = ""
+        indicator.model.asking = true
+        ask(question, written: true)
+    }
+
+    private var askKeys: String { prefs.shortcuts[.ask].map { $0.isOff ? "" : $0.symbols } ?? "" }
 
     /// Shows the conversation's card again (after a cancelled or failed follow-up, or to continue an
     /// old one). False if there's nothing to show.
@@ -1101,10 +1180,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         indicator.model.asking = false
         indicator.model.pending = nil
         indicator.model.turns = conversation.turns
-        indicator.model.askKeys = prefs.shortcuts[.ask].map { $0.isOff ? "" : $0.symbols } ?? ""
-        indicator.model.answerSource = note ?? AskVeu.source(online: last.online)
+        indicator.model.askKeys = askKeys
+        indicator.model.answerSource = note ?? AskVeu.source(last)
         cardText = last.answer
-        indicator.show(.answer(last.answer, canReplace: askedAboutSelection))
+        indicator.model.pasteTitle = askedAboutSelection ? L("Replace") : L("Insert")
+        indicator.show(.answer(last.answer, canReplace: askedAboutSelection || canEdit))
         return true
     }
 
@@ -1118,43 +1198,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if !self.backToAnswer(L("Didn't catch that")) { self.indicator.flash(L("Didn't catch that")) }
                 return
             }
-            let earlier = self.conversation.turns
-            let selected = self.selection
-            // The same text is usually still selected for a follow-up: the model already has it.
-            let isNew = selected != earlier.last(where: { $0.selection != nil })?.selection
-            self.indicator.model.pending = question
-            self.indicator.show(.writing)
-            AskVeu.answer(question, selection: isNew ? selected : nil, earlier: earlier,
-                          online: self.prefs.askOnline, model: self.askModel, small: self.prefs.aiModel) { answer, online in
-                self.session = .idle
-                self.scheduleIdleUnload()
-                guard let answer else {
-                    if !self.backToAnswer(L("The AI model didn't answer")) {
-                        self.indicator.flash(L("The AI model didn't answer"), seconds: 2)
-                    }
-                    return
+            self.ask(question, written: false)
+        }
+    }
+
+    /// Sends a spoken or written question and shows the answer in the card.
+    private func ask(_ question: String, written: Bool) {
+        let earlier = self.conversation.turns
+        let selected = self.selection
+        // The same text is usually still selected for a follow-up: the model already has it.
+        let isNew = selected != earlier.last(where: { $0.selection != nil })?.selection
+        self.indicator.model.pending = question
+        self.indicator.show(.writing)
+        AskVeu.answer(question, selection: isNew ? selected : nil, earlier: earlier,
+                      online: self.prefs.askOnline, canSee: self.prefs.askSeesScreen,
+                      model: self.askModel, small: self.prefs.aiModel) { answer, source in
+            self.session = .idle
+            self.scheduleIdleUnload()
+            guard let answer else {
+                if written {  // your text comes back, to try again
+                    self.write()
+                    self.indicator.model.draft = question
+                    self.indicator.model.answerSource = L("The AI model didn't answer")
+                } else if !self.backToAnswer(L("The AI model didn't answer")) {
+                    self.indicator.flash(L("The AI model didn't answer"), seconds: 2)
                 }
-                self.conversation.turns.append(AskTurn(question: question, selection: isNew ? selected : nil,
-                                                       answer: answer, online: online))
-                if self.prefs.keepConversations { ConversationStore.shared.save(self.conversation) }
-                self.askedAboutSelection = selected != nil
+                return
+            }
+            let reply = Ollama.splitChange(answer)
+            // A translation of the selected text is always a new version of it, marked or not.
+            let change = selected != nil && (reply.change || Ollama.translationTarget(in: question) != nil)
+            self.conversation.turns.append(AskTurn(question: question, selection: isNew ? selected : nil,
+                                                   answer: reply.text, online: source != .mac, change: change,
+                                                   sawScreen: source == .onlineWithScreen))
+            if self.prefs.keepConversations { ConversationStore.shared.save(self.conversation) }
+            self.askedAboutSelection = selected != nil
+            let showCard = {
                 _ = self.backToAnswer()
+                if written { self.indicator.startTyping() }  // go on writing
+            }
+            if change, let selected, self.canEdit, self.prefs.askReplaces {
+                self.changeInPlace(selected, to: reply.text, otherwise: showCard)
+            } else {
+                showCard()
             }
         }
     }
 
-    private func runCommand(_ samples: [Float]) {
-        transcribe(samples) { [weak self] raw in
-            guard let self else { return }
-            let instruction = TextCleaner.clean(raw)
-            guard !instruction.isEmpty else { return self.deliver("", style: .exact) }
-            Ollama.command(instruction, selection: self.selection, model: self.prefs.aiModel) { result in
-                guard let result else {
-                    self.session = .idle
-                    self.indicator.flash(L("The AI model didn't answer"))
-                    return
+    /// Puts the new text where the old one is selected, if it still is. `otherwise` shows the card.
+    private func changeInPlace(_ old: String, to new: String, otherwise: @escaping () -> Void) {
+        indicator.hide()
+        cardText = new
+        // Once the notch is gone, your app has the keyboard again (you may have been writing in the card).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.session == .idle, Paster.canEditHere() else { return otherwise() }
+            Paster.selectedText { now in
+                guard now == old else { return otherwise() }  // you moved on: don't touch anything
+                // Keep the spaces and line breaks around it.
+                let start = old.prefix { $0.isWhitespace }, end = old.reversed().prefix { $0.isWhitespace }.reversed()
+                let text = start.count == old.count ? new : String(start) + new + String(end)
+                Paster.paste(text, smartSpace: false) { landed in
+                    if landed { self.indicator.flash(L("Changed. ⌘Z undoes it"), seconds: 1.8) } else { otherwise() }
                 }
-                self.deliver(result, style: .exact, smartSpace: self.selection == nil && self.prefs.smartSpace)
             }
         }
     }
@@ -1270,6 +1375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         copy.isEnabled = !lastText.isEmpty
         menu.addItem(copy)
         menu.addItem(.separator())
+        menu.addItem(item(L("Write to Veu…"), #selector(writeToVeu)))
         menu.addItem(item(L("Conversations…"), #selector(openConversations)))
         let settings = item(L("Settings…"), #selector(openSettings))
         settings.keyEquivalent = ","

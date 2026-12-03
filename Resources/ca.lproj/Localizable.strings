@@ -32,7 +32,6 @@
 "Cancelled" = "Cancel·lat";
 "A lecture is recording" = "S'està gravant una classe";
 "Allow the microphone in Veu Settings" = "Permet el micròfon a la configuració de Veu";
-"Command mode needs an AI model (Settings › AI)" = "El mode d'ordres necessita un model d'IA (Configuració › IA)";
 "Microphone problem" = "Problema amb el micròfon";
 "Didn't hear anything" = "No he sentit res";
 "Didn't catch that" = "No ho he entès";
@@ -58,7 +57,6 @@
 "Copy text" = "Copia el text";
 "Close (Esc)" = "Tanca (Esc)";
 "Lecture" = "Classe";
-"Command" = "Ordre";
 "Writing…" = "Escrivint…";
 
 /* Writing styles, placement, keys (Prefs.swift, Shortcuts.swift) */
@@ -72,11 +70,9 @@
 "Off" = "Desactivat";
 "Dictate (hold)" = "Dicta (mantén premut)";
 "Hands-free (press to start, press to stop)" = "Mans lliures (prem per començar, prem per aturar)";
-"Command mode (hold)" = "Mode d'ordres (mantén premut)";
 "Lecture (press to start, press to stop)" = "Classe (prem per començar, prem per aturar)";
 "Hold the keys, speak, let go. The text appears where your cursor is." = "Mantén premudes les tecles, parla i deixa-les anar. El text apareix on tens el cursor.";
 "Press once to start and once to stop. Pause and Stop buttons appear in the notch." = "Prem una vegada per començar i una altra per aturar. Al notch apareixen els botons de pausa i atura.";
-"Select text, hold the keys and say what to do (\"make it shorter\", \"tradueix-ho a l'anglès\"). With nothing selected, it writes what you ask for. Needs AI cleanup." = "Selecciona text, mantén premudes les tecles i digues què cal fer («fes-ho més curt», «tradueix-ho a l'anglès»). Si no hi ha res seleccionat, escriu el que demanes. Requereix la neteja amb IA.";
 "Records a whole class and saves a transcript with timestamps (Settings › Lectures). You can also start it from the menu-bar icon." = "Grava una classe sencera i desa una transcripció amb marques de temps (Configuració › Classes). També la pots iniciar des de la icona de la barra de menús.";
 
 /* Lectures (Lecture.swift, AudioRecorder.swift, ModelManager.swift) */
@@ -161,7 +157,6 @@
 "e.g. Clàudia, Cloud" = "p. ex. Clàudia, Cloud";
 "Add word" = "Afegeix una paraula";
 "Every word here is also shown to Whisper before it listens, which helps it spell names right (Claude, Raspberry Pi, your friends' names). The \"sometimes written as\" spellings are then swapped for your word, whole words only." = "Whisper també veu cada paraula d'aquí abans d'escoltar, cosa que l'ajuda a escriure bé els noms (Claude, Raspberry Pi, els noms dels teus amics). Després, les escriptures de «a vegades escrit com» se substitueixen per la teva paraula, només si són paraules senceres.";
-"Optional. A small local model tidies your text and powers command mode." = "Opcional. Un model local petit poleix el text i fa funcionar el mode d'ordres.";
 "Model" = "Model";
 "AI features use Ollama (free, runs on this Mac). Install it from ollama.com, then come back here." = "Les funcions d'IA fan servir Ollama (gratuït, funciona en aquest Mac). Instal·la'l des d'ollama.com i torna aquí.";
 "Open ollama.com" = "Obre ollama.com";
@@ -172,7 +167,6 @@
 "To get it, run this in Terminal:  ollama pull %@" = "Per obtenir-lo, executa això al Terminal:  ollama pull %@";
 "What the AI does" = "Què fa la IA";
 "Tidies each dictation in the style you chose for that app (Writing tab)." = "Poleix cada dictat amb l'estil que has triat per a aquella aplicació (pestanya Escriptura).";
-"Command mode: select text, hold %@ and say what to change." = "Mode d'ordres: selecciona text, mantén premut %@ i digues què cal canviar.";
 "If the model takes too long or changes too much, Veu pastes what you said instead." = "Si el model triga massa o canvia massa coses, Veu enganxa el que has dit.";
 "Record a whole class and get a transcript with timestamps. All on this Mac." = "Grava una classe sencera i obtén una transcripció amb marques de temps. Tot en aquest Mac.";
 "Start from the menu-bar icon › Record a lecture%@. Hover over the notch for Pause and Stop." = "Comença des de la icona de la barra de menús › Grava una classe%@. Posa el ratolí sobre el notch per veure Pausa i Atura.";
@@ -226,10 +220,7 @@
 
 /* Ask Veu */
 "Ask Veu (%@) answers questions and translates. A bigger model answers much better but needs more memory: Veu loads it only when you ask, and it frees the memory 2 minutes after the last answer. Recommended: %@." = "Pregunta a Veu (%@) respon preguntes i tradueix. Un model més gran respon molt millor però necessita més memòria: Veu el carrega només quan preguntes, i allibera la memòria 2 minuts després de l'última resposta. Recomanat: %@.";
-"Ask Veu (hold)" = "Pregunta a Veu (mantén)";
 "Ask Veu needs an AI model (Settings › AI)" = "Pregunta a Veu necessita un model d'IA (Configuració › IA)";
-"Ask Veu: hold %@ and ask a question, or select text and say what to do with it." = "Pregunta a Veu: mantén %@ i fes una pregunta, o selecciona text i digues què n'has de fer.";
-"Hold the keys and ask a question, or select text and say what to do with it (\"tradueix-ho al català\"). The answer appears in the notch. Uses the bigger model in Settings › AI." = "Mantén les tecles i fes una pregunta, o selecciona text i digues què cal fer-ne (\"tradueix-ho al català\"). La resposta apareix al notch. Fa servir el model més gran de Configuració › IA.";
 "Replace" = "Substitueix";
 "Same as above" = "El mateix que a dalt";
 "Veu" = "Veu";
@@ -250,13 +241,11 @@
 "GLM · sent to Hetzner" = "GLM · enviat a Hetzner";
 "No key stored yet, so the model below answers. Run this in Terminal and paste your Hetzner key when it asks:" = "Encara no hi ha cap clau desada, així que respon el model de sota. Executa això al Terminal i enganxa-hi la clau de Hetzner quan te la demani:";
 "Three things, once. Everything runs on this Mac unless you choose GLM online for Ask Veu." = "Tres coses, una sola vegada. Tot funciona en aquest Mac, tret que triïs GLM en línia per a Pregunta a Veu.";
-"%@ to ask more" = "%@ per preguntar més";
 "Where Ask Veu answers" = "On respon Pregunta a Veu";
 "On this Mac (private, works without internet)" = "En aquest Mac (privat, funciona sense internet)";
 "Online: GLM on your Hetzner account (uses no memory)" = "En línia: GLM amb el teu compte de Hetzner (no ocupa memòria)";
 "Model on this Mac" = "Model en aquest Mac";
 "Model on this Mac, for when online can't answer" = "Model en aquest Mac, per quan en línia no pugui respondre";
-"Your question, any text you had selected and the earlier messages of that conversation are sent to Hetzner's servers. Everything else stays on this Mac: your voice, dictations, lectures and command mode." = "La pregunta, el text que tinguis seleccionat i els missatges anteriors d'aquella conversa s'envien als servidors de Hetzner. Tota la resta es queda en aquest Mac: la veu, els dictats, les classes i el mode d'ordres.";
 
 /* Conversations */
 "Conversations" = "Converses";
@@ -274,3 +263,26 @@
 "Nothing found." = "No s'ha trobat res.";
 "Continue" = "Continua";
 "You" = "Tu";
+
+/* Ask Veu: writing, and changing selected text */
+"Write to Veu…" = "Escriu a Veu…";
+"Ask about the selected text…" = "Pregunta sobre el text seleccionat…";
+"Send" = "Envia";
+"Insert" = "Insereix";
+"Hold %@ to talk" = "Mantén %@ per parlar";
+"Changed. ⌘Z undoes it" = "Canviat. ⌘Z ho desfà";
+"Ask Veu (hold to talk, tap to write)" = "Pregunta a Veu (mantén per parlar, toca per escriure)";
+"Hold the keys and talk, or tap them and write. Ask anything, and the answer appears in the notch. Select text first to ask about it, or to change it where it is (\"fes-ho més formal\", \"tradueix-ho al català\")." = "Mantén les tecles i parla, o toca-les i escriu. Pregunta el que vulguis i la resposta apareix al notch. Selecciona text abans per preguntar-ne coses o per canviar-lo allà mateix (\"fes-ho més formal\", \"tradueix-ho al català\").";
+"Optional. A small local model tidies your dictations, and Ask Veu answers questions and changes text." = "Opcional. Un model local petit poleix els dictats, i Pregunta a Veu respon preguntes i canvia textos.";
+"Ask Veu: hold %@ to talk or tap to write. Ask anything, or select text and say what to change." = "Pregunta a Veu: mantén %@ per parlar o toca per escriure. Pregunta el que vulguis, o selecciona text i digues què cal canviar.";
+"Change selected text right away" = "Canvia el text seleccionat de seguida";
+"When you ask for a change (\"make it shorter\"), the selected text changes where it is and ⌘Z undoes it. Off: the new text waits in the notch until you press Replace." = "Quan demanes un canvi (\"fes-ho més curt\"), el text seleccionat canvia allà mateix i ⌘Z ho desfà. Desactivat: el text nou s'espera al notch fins que premis Substitueix.";
+"Your question, any text you had selected and the earlier messages of that conversation are sent to Hetzner's servers. Everything else stays on this Mac: your voice, dictations and lectures." = "La pregunta, el text que tinguis seleccionat i els missatges anteriors d'aquella conversa s'envien als servidors de Hetzner. Tota la resta es queda en aquest Mac: la veu, els dictats i les classes.";
+
+/* Ask Veu: looking at the screen */
+"Let it look at the screen when a question needs it" = "Deixa que miri la pantalla quan una pregunta ho necessiti";
+"For questions like \"what's this error?\". Veu then sends one picture of the screen you're on, with everything you can see on it, and the card says so. The picture isn't kept on this Mac." = "Per a preguntes com \"què és aquest error?\". Llavors Veu envia una imatge de la pantalla on ets, amb tot el que s'hi veu, i la targeta ho diu. La imatge no es guarda en aquest Mac.";
+"GLM · sent to Hetzner with your screen" = "GLM · enviat a Hetzner amb la pantalla";
+"macOS doesn't let Veu see the screen yet. Allow it, then open Veu again." = "macOS encara no deixa que Veu vegi la pantalla. Permet-ho i torna a obrir Veu.";
+"Open System Settings" = "Obre la Configuració del Sistema";
+"To look at your screen, allow Veu in System Settings › Privacy & Security › Screen & System Audio Recording, then open Veu again." = "Perquè pugui mirar la pantalla, permet Veu a Configuració del Sistema › Privadesa i seguretat › Gravació de pantalla i àudio del sistema, i torna a obrir Veu.";

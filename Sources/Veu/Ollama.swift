@@ -106,45 +106,6 @@ enum Ollama {
         }
     }
 
-    // MARK: Command mode
-
-    /// Applies a spoken instruction to the selected text, or writes something new if nothing
-    /// is selected. Calls `done` with nil if it didn't work.
-    static func command(_ instruction: String, selection: String?, model: String,
-                        done: @escaping (String?) -> Void) {
-        let system: String
-        let user: String
-        if let selection {
-            // Small models often ignore an instruction in Catalan ("tradueix-ho al català") or drift
-            // into another language, so the language is spelled out for them in English.
-            system = """
-                You edit text. You get a text and an instruction about it, which may be in Catalan, \
-                Spanish or English. Do exactly what the instruction says to the whole text. \
-                Reply with only the resulting text: no quotes, no explanation.
-                """
-            let languageLine: String
-            if let target = translationTarget(in: instruction) {
-                languageLine = "\n(Translate the whole text into \(target).)"
-            } else if let current = languageName(of: selection) {
-                languageLine = "\n(The text is in \(current): keep it in \(current).)"
-            } else {
-                languageLine = ""
-            }
-            user = "Text:\n<text>\n\(selection)\n</text>\n\nInstruction: \(instruction)" + languageLine
-        } else {
-            system = """
-                You write text to be typed where the user's cursor is. Write what the instruction asks for, \
-                in the instruction's language unless it asks for another one. Reply with only the text \
-                to insert: no quotes, no explanation.
-                """
-            user = "Instruction: \(instruction)"
-        }
-        chat(model: model, messages: [["role": "system", "content": system], ["role": "user", "content": user]],
-             label: "command", timeout: 30) { reply in
-            done(reply?.isEmpty == false ? reply : nil)
-        }
-    }
-
     // MARK: Ask Veu
 
     /// Answers a spoken question, or does a request on the selected text, with a bigger model.
@@ -162,38 +123,80 @@ enum Ollama {
     private static let earlierLimit = 12_000
 
     /// What Ask Veu sends to the model, on this Mac or online.
-    static func askMessages(_ question: String, selection: String?, earlier: [AskTurn] = []) -> [[String: String]] {
+    /// `canSee`: the model may ask for a picture of the screen.
+    static func askMessages(_ question: String, selection: String?, earlier: [AskTurn] = [], canSee: Bool = false) -> [[String: String]] {
+        let now = Date().formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute().locale(Locale(identifier: "en_GB")))
         let system = """
-            You are Veu, a helpful assistant on the user's Mac. You can't browse the web, and you have no \
+            You are Veu, a helpful assistant on the user's Mac. It is now \(now). You can't browse the web, and you have no \
             access to the user's apps, calendar, messages or files. Answer in the language the user \
             speaks (Catalan, Spanish or English) unless they ask for another one. Be short: a few \
             sentences unless they ask for more. Plain text only: no Markdown, no tables, no headings. \
             If you're not sure about a fact, say so instead of guessing. If they ask you to do something \
             on the Mac (set a timer, send a message, open an app), say you can't and that Siri can.
-            """
+
+            Sometimes the user has selected text. Then the request is one of two kinds:
+            - A change to that text (translate it, fix it, shorten it, make it more formal, turn it into a \
+            list, add a greeting...). Reply with \(changeMark) on the first line and, below it, only the whole new \
+            text: no quotes, no explanation. It replaces the selected text.
+            - A question about it, or anything else (what does it mean, is it correct, summarise it for me, \
+            write a reply to it). Reply normally, without \(changeMark).
+            """ + (canSee ? """
+
+
+            You can look at the user's screen, but only when the request can't be answered without seeing it \
+            (it's about something on the screen, an error, a window, a picture, "what's this?", and there's no \
+            selected text it could mean). Then reply with only \(screenMark), and you'll get a picture of it. \
+            Never ask for it when you can answer without it.
+            """ : "")
+        let target = translationTarget(in: question)
+        // Small models ignore an instruction in Catalan or drift into another language, so the language is
+        // spelled out. (A very short follow-up, "i Suècia?", is too little to tell it from.)
+        let tooShort = !earlier.isEmpty && question.split(separator: " ").count < 4
+        let spoken = tooShort ? nil : languageName(of: question)
         var user = "Request: \(question)"
         if let selection {
-            user = "Selected text:\n<text>\n\(selection)\n</text>\n\nRequest about it: \(question)"
-            if let target = translationTarget(in: question) {
-                user += "\n(Translate the whole selected text into \(target). Reply with only the translation.)"
+            user = asked(question, about: selection)
+            if let target {
+                user += "\n(Translate the whole selected text into \(target).)"
+            } else {
+                var hints: [String] = []
+                if let current = languageName(of: selection) { hints.append("If you change the text, keep it in \(current).") }
+                if let spoken { hints.append("If you answer a question, answer in \(spoken).") }
+                if !hints.isEmpty { user += "\n(\(hints.joined(separator: " ")))" }
             }
-        } else if let target = translationTarget(in: question) {
+        } else if let target {
             user += "\n(Answer with only the translation into \(target).)"
-        }
-        // (A very short follow-up, "i Suècia?", is too little to tell the language: the conversation shows it.)
-        let tooShort = !earlier.isEmpty && question.split(separator: " ").count < 4
-        if !tooShort, translationTarget(in: question) == nil, let spoken = languageName(of: question) {
-            user += "\n(Answer in \(spoken).)"
+        } else if let spoken {
+            user += "\n(Answer in \(spoken), unless you're changing the selected text: that keeps its language.)"
         }
         var past: [[String: String]] = []
         var room = earlierLimit
         for turn in earlier.reversed() {
-            let asked = turn.selection.map { "Selected text:\n<text>\n\($0)\n</text>\n\nRequest about it: \(turn.question)" } ?? turn.question
-            room -= asked.count + turn.answer.count
+            let question = turn.selection.map { asked(turn.question, about: $0) } ?? turn.question
+            room -= question.count + turn.answer.count
             guard room >= 0 else { break }
-            past = [["role": "user", "content": asked], ["role": "assistant", "content": turn.answer]] + past
+            let answer = (turn.change == true ? changeMark + "\n" : "") + turn.answer
+            past = [["role": "user", "content": question], ["role": "assistant", "content": answer]] + past
         }
         return [["role": "system", "content": system]] + past + [["role": "user", "content": user]]
+    }
+
+    private static func asked(_ question: String, about selection: String) -> String {
+        "Selected text:\n<text>\n\(selection)\n</text>\n\nRequest: \(question)"
+    }
+
+    /// How the model says "this is the new text", not an answer.
+    static let changeMark = "[CHANGE]"
+
+    /// How the model asks for a picture of the screen.
+    static let screenMark = "[SCREEN]"
+
+    /// The reply without the mark, and whether it's a new version of the selected text.
+    static func splitChange(_ reply: String) -> (text: String, change: Bool) {
+        guard reply.uppercased().hasPrefix(changeMark) else {
+            return (reply.replacingOccurrences(of: changeMark, with: "").trimmingCharacters(in: .whitespacesAndNewlines), false)
+        }
+        return (tidyReply(String(reply.dropFirst(changeMark.count))), true)
     }
 
     // MARK: Which language

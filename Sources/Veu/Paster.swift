@@ -165,6 +165,22 @@ enum Paster {
         return textRoles.contains(role as? String ?? "") ? el : nil
     }
 
+    /// Pasting here by itself could run commands.
+    private static let terminals: Set<String> = [
+        "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
+        "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
+    ]
+
+    /// True if the cursor is in a text box that can be written in (not a web page, a PDF or a terminal).
+    static func canEditHere() -> Bool {
+        if let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, terminals.contains(app) { return false }
+        guard let el = focusedTextElement() else { return false }
+        return [kAXValueAttribute, kAXSelectedTextAttribute].contains { attribute in
+            var settable: DarwinBoolean = false
+            return AXUIElementIsAttributeSettable(el, attribute as CFString, &settable) == .success && settable.boolValue
+        }
+    }
+
     /// The text in a box.
     static func value(of element: AXUIElement) -> String? {
         var value: CFTypeRef?

@@ -11,6 +11,10 @@ struct AskTurn: Codable, Identifiable, Equatable {
     var answer: String
     /// True if it was answered online (so the question left the Mac).
     var online = false
+    /// True if the answer is a new version of the selected text.
+    var change: Bool?
+    /// True if a picture of the screen was sent with it (the picture itself isn't kept).
+    var sawScreen: Bool?
 }
 
 /// A question and its follow-ups.
@@ -155,7 +159,7 @@ struct ConversationsPane: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 60)
             Text(t.answer).frame(maxWidth: .infinity, alignment: .leading)
-            Text(AskVeu.source(online: t.online)).font(.caption).foregroundStyle(.secondary)
+            Text(AskVeu.source(t)).font(.caption).foregroundStyle(.secondary)
         }
         .textSelection(.enabled)
     }

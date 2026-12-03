@@ -524,7 +524,7 @@ struct AIPane: View {
     @State private var hasKey: Bool?
 
     var body: some View {
-        PaneHeader(title: L("AI"), subtitle: L("Optional. A small local model tidies your text and powers command mode."))
+        PaneHeader(title: L("AI"), subtitle: L("Optional. A small local model tidies your dictations, and Ask Veu answers questions and changes text."))
         Card {
             Text("Model").font(.headline)
             if !state.ollamaRunning {
@@ -552,12 +552,25 @@ struct AIPane: View {
             }
             .pickerStyle(.radioGroup).labelsHidden()
             if prefs.askOnline {
-                Label("Your question, any text you had selected and the earlier messages of that conversation are sent to Hetzner's servers. Everything else stays on this Mac: your voice, dictations, lectures and command mode.", systemImage: "network")
+                Label("Your question, any text you had selected and the earlier messages of that conversation are sent to Hetzner's servers. Everything else stays on this Mac: your voice, dictations and lectures.", systemImage: "network")
+                Toggle("Let it look at the screen when a question needs it", isOn: Binding(get: { prefs.askSeesScreen }, set: { on in
+                    prefs.askSeesScreen = on
+                    if on, !ScreenLook.allowed { ScreenLook.requestAccess() }
+                }))
+                Hint(text: L("For questions like \"what's this error?\". Veu then sends one picture of the screen you're on, with everything you can see on it, and the card says so. The picture isn't kept on this Mac."))
+                if prefs.askSeesScreen, !ScreenLook.allowed {
+                    HStack {
+                        Label("macOS doesn't let Veu see the screen yet. Allow it, then open Veu again.", systemImage: "exclamationmark.triangle")
+                        Button("Open System Settings") { ScreenLook.openSystemSettings() }
+                    }
+                }
                 if hasKey == false {
                     Text("No key stored yet, so the model below answers. Run this in Terminal and paste your Hetzner key when it asks:")
                     Text(OnlineAI.keyCommand).font(.callout.monospaced()).textSelection(.enabled)
                 }
             }
+            Toggle("Change selected text right away", isOn: $prefs.askReplaces)
+            Hint(text: L("When you ask for a change (\"make it shorter\"), the selected text changes where it is and ⌘Z undoes it. Off: the new text waits in the notch until you press Replace."))
             Divider()
             Text(prefs.askOnline ? L("Model on this Mac, for when online can't answer") : L("Model on this Mac")).font(.subheadline.weight(.semibold))
             Picker("", selection: $prefs.askModel) {
@@ -576,8 +589,7 @@ struct AIPane: View {
         Card {
             Text("What the AI does").font(.headline)
             Label("Tidies each dictation in the style you chose for that app (Writing tab).", systemImage: "text.badge.checkmark")
-            Label("Command mode: select text, hold \(prefs.shortcuts[.command]?.title ?? "the command keys") and say what to change.", systemImage: "wand.and.stars")
-            Label("Ask Veu: hold \(prefs.shortcuts[.ask]?.title ?? "the Ask keys") and ask a question, or select text and say what to do with it.", systemImage: "sparkles")
+            Label("Ask Veu: hold \(prefs.shortcuts[.ask]?.title ?? "the Ask Veu keys") to talk or tap to write. Ask anything, or select text and say what to change.", systemImage: "sparkles")
             Hint(text: L("If the model takes too long or changes too much, Veu pastes what you said instead."))
         }
     }

@@ -13,7 +13,7 @@ final class Indicator {
     }
 
     let model = IndicatorModel()
-    private var panel: NSPanel?
+    private var panel: NotchPanel?
     private var timer: Timer?
     private var hideWork: DispatchWorkItem?
     var levelSource: () -> Float = { 0 }
@@ -73,8 +73,31 @@ final class Indicator {
         return true
     }
 
+    /// True while the keyboard goes to the card's text box.
+    var isTyping: Bool { panel?.isVisible == true && panel?.isKeyWindow == true }
+
+    /// Puts the cursor in the card's text box. Your app stays in front (like Spotlight).
+    func startTyping() {
+        guard let panel, case .answer = model.state else { return }
+        panel.canType = true
+        panel.makeKey()
+        model.focusInput += 1
+    }
+
+    /// Gives the keyboard back to your app (a window that's hidden can't keep it).
+    private func stopTyping() {
+        guard let panel else { return }
+        let had = panel.isKeyWindow
+        panel.canType = false
+        if had {
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+        }
+    }
+
     func show(_ state: State) {
         hideWork?.cancel()
+        if case .answer = state { panel?.canType = true } else { stopTyping() }
         let wasHidden = panel?.isVisible != true
         if wasHidden {
             model.startedAt = Date()
@@ -83,6 +106,7 @@ final class Indicator {
         }
         let panel = self.panel ?? makePanel()
         self.panel = panel
+        if case .answer = state { panel.canType = true }
         // The size depends on what's *about* to show. Growing an open window keeps its top centre.
         let big = model.hasChat(in: state)
         if !wasHidden, big, !isBig { layout(panel, big: true) }
@@ -204,9 +228,9 @@ final class Indicator {
         }
     }
 
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    private func makePanel() -> NotchPanel {
+        let panel = NotchPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
+                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isFloatingPanel = true
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)  // above the menu bar and boringNotch
         panel.backgroundColor = .clear
@@ -247,6 +271,29 @@ final class Indicator {
         let y = model.notch != nil ? screen.frame.maxY - size.height : screen.visibleFrame.maxY - size.height - 4
         panel.setFrame(NSRect(x: screen.frame.midX - size.width / 2, y: y, width: size.width, height: size.height),
                        display: true)
+    }
+}
+
+/// The notch's window. It can take the keyboard only while a card with a text box is open.
+final class NotchPanel: NSPanel {
+    var canType = false
+    override var canBecomeKey: Bool { canType }
+
+    /// Veu has no Edit menu, so the usual shortcuts are handled here.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let action: Selector
+        switch (event.charactersIgnoringModifiers?.lowercased(), flags) {
+        case ("c", .command): action = #selector(NSText.copy(_:))
+        case ("v", .command): action = #selector(NSText.paste(_:))
+        case ("x", .command): action = #selector(NSText.cut(_:))
+        case ("a", .command): action = #selector(NSText.selectAll(_:))
+        case ("z", .command): action = Selector(("undo:"))
+        case ("z", [.command, .shift]): action = Selector(("redo:"))
+        default: return false
+        }
+        return NSApp.sendAction(action, to: nil, from: self)
     }
 }
 
@@ -298,6 +345,18 @@ final class IndicatorModel: ObservableObject {
     /// The keys for a follow-up, shown on the card.
     var askKeys = ""
     private(set) var chatHeight: CGFloat = 0
+    /// What you're writing in the card's text box, and how tall the box is for it.
+    @Published var draft = "" { didSet { measureChat() } }
+    private(set) var inputHeight: CGFloat = 46
+    static let inputMaxHeight: CGFloat = 100
+    /// Goes up each time the text box should get the cursor.
+    @Published var focusInput = 0
+    /// Text is selected in your app: the question is about it.
+    @Published var aboutSelection = false
+    /// The card's paste button: "Replace" the selected text, or "Insert" where the cursor is.
+    var pasteTitle = ""
+    var onSend: () -> Void = {}
+    var onType: () -> Void = {}
 
     func hasChat(in state: Indicator.State) -> Bool {
         switch state {
@@ -318,6 +377,8 @@ final class IndicatorModel: ObservableObject {
             return ceil(NSAttributedString(string: text, attributes: [.font: font])
                 .boundingRect(with: NSSize(width: width, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
         }
+        inputHeight = min(Self.inputMaxHeight, max(16, height(draft, width: chatWidth - 64)) + 30)
+        guard !turns.isEmpty || pending != nil else { chatHeight = 0; return }
         var total: CGFloat = 12
         for t in turns {
             total += height(t.question, width: chatWidth - 64) + 10 + 8 + height(t.answer, width: chatWidth - 6) + 12
@@ -329,9 +390,9 @@ final class IndicatorModel: ObservableObject {
     func panelSize(big: Bool) -> CGSize {
         if let notch {
             return CGSize(width: notch.width + 2 * (big ? Self.answerSide : Self.side) + 40,
-                          height: notch.height + Self.controlsHeight + Self.liveHeight + (big ? Self.chatMaxHeight : 0) + 20)
+                          height: notch.height + Self.controlsHeight + Self.liveHeight + (big ? Self.chatMaxHeight + Self.inputMaxHeight : 0) + 20)
         }
-        return big ? CGSize(width: 390, height: 160 + Self.chatMaxHeight) : CGSize(width: 270, height: 140)
+        return big ? CGSize(width: 390, height: 160 + Self.chatMaxHeight + Self.inputMaxHeight) : CGSize(width: 270, height: 140)
     }
 
     func elapsed(at date: Date) -> TimeInterval {
@@ -366,6 +427,8 @@ final class IndicatorModel: ObservableObject {
         live = ""
         turns = []
         pending = nil
+        draft = ""
+        aboutSelection = false
         asking = false
         level = 0
         paused = false
@@ -381,6 +444,12 @@ enum Brand {
 
 struct IndicatorView: View {
     @ObservedObject var model: IndicatorModel
+    @FocusState private var inputFocused: Bool
+
+    private var showsInput: Bool {
+        if case .answer = model.state { return true }
+        return false
+    }
 
     var body: some View {
         Group {
@@ -403,7 +472,7 @@ struct IndicatorView: View {
         let side = model.showsChat ? IndicatorModel.answerSide : IndicatorModel.side
         let width = model.open ? notch.width + 2 * side : notch.width
         let rows = (showsSecondRow ? IndicatorModel.controlsHeight : 0) + (model.showsLive ? IndicatorModel.liveHeight : 0)
-            + (model.showsChat ? model.chatHeight : 0)
+            + (model.showsChat ? model.chatHeight : 0) + (showsInput ? model.inputHeight : 0)
         let height = model.open ? notch.height + rows : notch.height
         return VStack(spacing: 0) {
             ZStack(alignment: .top) {
@@ -419,6 +488,7 @@ struct IndicatorView: View {
                     }
                     .frame(width: notch.width + 2 * side, height: notch.height)
                     if model.showsChat { chatView.frame(width: model.chatWidth, height: model.chatHeight) }
+                    if showsInput { input.frame(width: model.chatWidth, height: model.inputHeight) }
                     if model.showsLive {
                         liveText.frame(width: notch.width + 2 * side - 40, height: IndicatorModel.liveHeight)
                     }
@@ -496,20 +566,63 @@ struct IndicatorView: View {
             .padding(.leading, 40)
     }
 
+    /// Write to Veu instead of talking. Return sends; Shift + Return starts a new line.
+    private var input: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("", text: $model.draft,
+                      prompt: Text(model.aboutSelection ? L("Ask about the selected text…") : L("Write to Veu…"))
+                          .foregroundStyle(.white.opacity(0.4)), axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.95))
+                .tint(Brand.gold)
+                .lineLimit(1...4)
+                .focused($inputFocused)
+                .onKeyPress(keys: [.return]) { press in
+                    if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {  // a new line
+                        NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
+                        return .handled
+                    }
+                    model.onSend()
+                    return .handled
+                }
+                .onSubmit { model.onSend() }
+                .padding(.bottom, 1)
+            Button { model.onSend() } label: {
+                Image(systemName: "arrow.up.circle.fill").font(.system(size: 18))
+                    .foregroundStyle(canSend ? Brand.gold : .white.opacity(0.25))
+            }
+            .buttonStyle(.plain).disabled(!canSend).help(L("Send"))
+        }
+        .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.1)))
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { model.onType() })
+        .onChange(of: model.focusInput) { _, _ in focusInput() }
+        .onAppear { if model.focusInput > 0 { focusInput() } }
+    }
+
+    private var canSend: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// (A moment later: the box may be appearing and the window getting the keyboard right now.)
+    private func focusInput() {
+        DispatchQueue.main.async { inputFocused = true }
+    }
+
     private func answerButtons(canReplace: Bool) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.answerSource).foregroundStyle(.white.opacity(0.6))
-                if !model.askKeys.isEmpty { Text(Lf("%@ to ask more", model.askKeys)).foregroundStyle(.white.opacity(0.4)) }
+                if !model.turns.isEmpty { Text(model.answerSource).foregroundStyle(.white.opacity(0.6)) }
+                if !model.askKeys.isEmpty { Text(Lf("Hold %@ to talk", model.askKeys)).foregroundStyle(.white.opacity(0.4)) }
             }
             .font(.system(size: 10.5, weight: .medium, design: .rounded))
             .lineLimit(1).minimumScaleFactor(0.8)
             .padding(.leading, 10)
             Spacer(minLength: 0)
             if canReplace {
-                CopyButton(title: L("Replace"), symbol: "arrow.2.squarepath") { model.onReplace() }
+                CopyButton(title: model.pasteTitle, symbol: "arrow.2.squarepath") { model.onReplace() }
             }
-            CopyButton { model.onCopy() }
+            if !model.turns.isEmpty { CopyButton { model.onCopy() } }
             CloseButton { model.onDismiss() }
         }
     }
@@ -611,6 +724,7 @@ struct IndicatorView: View {
                 if model.state == .listening || model.state == .handsFree || model.state == .lecture { timerText }
             }
             if model.showsChat { chatView.frame(width: model.chatWidth, height: model.chatHeight) }
+            if showsInput { input.frame(width: model.chatWidth, height: model.inputHeight) }
             if model.showsLive { liveText.frame(width: 230, height: IndicatorModel.liveHeight) }
             if case .result = model.state {
                 HStack { CopyButton { model.onCopy() }; CloseButton { model.onDismiss() } }
@@ -647,7 +761,7 @@ struct IndicatorView: View {
         switch model.state {
         case .listening, .handsFree: return model.paused ? L("Paused") : L("Listening")
         case .lecture: return model.paused ? L("Lecture paused") : L("Lecture")
-        case .command: return L("Command")
+        case .command: return L("Veu")
         case .writing: return L("Writing…")
         case .message(let text), .result(let text), .saved(let text): return text
         case .suggest(let word, let heardAs): return Lf("“%@” for “%@”?", word, heardAs)

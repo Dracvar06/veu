@@ -104,6 +104,10 @@ final class Prefs: ObservableObject {
     @Published var askModel: String { didSet { d.set(askModel, forKey: "askModel") } }
     /// Ask Veu answers with GLM online (OnlineAI); `askModel` then only steps in when that fails.
     @Published var askOnline: Bool { didSet { d.set(askOnline, forKey: "askOnline") } }
+    /// GLM online may ask for a picture of the screen when a question needs it.
+    @Published var askSeesScreen: Bool { didSet { d.set(askSeesScreen, forKey: "askSeesScreen") } }
+    /// "Make it shorter" changes the selected text at once (off: shows it in the card first).
+    @Published var askReplaces: Bool { didSet { d.set(askReplaces, forKey: "askReplaces") } }
     @Published var keepConversations: Bool { didSet { d.set(keepConversations, forKey: "keepConversations") } }
     @Published var styles: [String: WritingStyle] { didSet { save(styles, "styles") } }
     @Published var defaultStyle: WritingStyle { didSet { d.set(defaultStyle.rawValue, forKey: "defaultStyle") } }
@@ -200,6 +204,8 @@ final class Prefs: ObservableObject {
         aiModel = d.string(forKey: "aiModel") ?? ""
         askModel = d.string(forKey: "askModel") ?? Ollama.askRecommended
         askOnline = d.bool(forKey: "askOnline")
+        askSeesScreen = d.bool(forKey: "askSeesScreen")
+        askReplaces = d.object(forKey: "askReplaces") as? Bool ?? true
         keepConversations = d.object(forKey: "keepConversations") as? Bool ?? true
         styles = Self.load("styles") ?? Self.builtInStyles
         defaultStyle = WritingStyle(rawValue: d.string(forKey: "defaultStyle") ?? "") ?? .tidy
@@ -323,7 +329,7 @@ final class Prefs: ObservableObject {
     func resetAll() {
         for key in ["shortcuts", "language", "autoLanguages", "languageBoosts", "mainLanguage", "mainLanguageBoost", "aiModel", "styles", "defaultStyle", "removeFillers",
                     "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "echoAlwaysReady", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
-                    "keepLectureAudio", "lectureContinueMinutes", "askModel", "askOnline", "keepConversations"] {
+                    "keepLectureAudio", "lectureContinueMinutes", "askModel", "askOnline", "askSeesScreen", "askReplaces", "keepConversations"] {
             d.removeObject(forKey: key)
         }
         lectureFolder = Self.defaultLectureFolder
@@ -336,6 +342,8 @@ final class Prefs: ObservableObject {
         aiModel = ""
         askModel = Ollama.askRecommended
         askOnline = false
+        askSeesScreen = false
+        askReplaces = true
         keepConversations = true
         styles = Self.builtInStyles
         defaultStyle = .tidy
