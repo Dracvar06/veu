@@ -124,7 +124,7 @@ enum Ollama {
 
     /// What Ask Veu sends to the model, on this Mac or online.
     /// `canSee`: the model may ask for a picture of the screen. `assistant`: the name of your own one, if it may ask it.
-    static func askMessages(_ question: String, selection: String?, earlier: [AskTurn] = [], canSee: Bool = false, assistant: String? = nil) -> [[String: String]] {
+    static func askMessages(_ question: String, selection: String?, earlier: [AskTurn] = [], canSee: Bool = false, assistant: String? = nil, acts: Bool = false) -> [[String: String]] {
         let now = Date().formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute().locale(Locale(identifier: "en_GB")))
         let system = """
             You are Veu, a helpful assistant on the user's Mac. It is now \(now). You can't browse the web, and you have no \
@@ -132,8 +132,8 @@ enum Ollama {
             speaks (Catalan, Spanish or English) unless they ask for another one. Be short: a few \
             sentences unless they ask for more. Plain text only: no Markdown, no tables, no headings. \
             If you're not sure about a fact, say so instead of guessing. If they ask you to do something \
-            on the Mac (set a timer, send a message, open an app), say you can't and that Siri can.
-            \(assistant.map(assistantRules) ?? "")
+            on the Mac\(acts ? " that your tools can't do (send a message, change a setting), say you can't." : " (set a timer, send a message, open an app), say you can't and that Siri can.")
+            \(assistant.map(assistantRules) ?? "")\(acts ? MacTools.rules(hasAssistant: assistant) : "")
             Sometimes the user has selected text. Then the request is one of two kinds:
             - A change to that text (translate it, fix it, shorten it, make it more formal, turn it into a \
             list, add a greeting...). Reply with \(changeMark) on the first line and, below it, only the whole new \

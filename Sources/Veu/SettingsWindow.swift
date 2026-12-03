@@ -582,6 +582,8 @@ struct AIPane: View {
                         Button("Open System Settings") { ScreenLook.openSystemSettings() }
                     }
                 }
+                Toggle("Let it set alarms and open apps on this Mac", isOn: $prefs.askActs)
+                Hint(text: L("\"Timer for 20 minutes\", \"alarm at 1:45\", \"open Calendar\". Alarms ring here, so the Mac has to be awake with the lid open. They're in the menu-bar icon too, where you can remove them."))
                 Toggle("Let it ask your own assistant", isOn: $prefs.askAssistant)
                 Hint(text: L("Only if you run one yourself, for example on a home server: it can then answer about your calendar, email or plans. Its answers are sent to Hetzner with your question. The README explains how to connect one."))
                 if prefs.askAssistant {

@@ -150,9 +150,9 @@ enum AskVeu {
 
     /// `model` is the one on this Mac; with `online` it's only used if GLM can't answer.
     /// `small` answers if `model` fails at once (it isn't installed).
-    /// `canSee`: GLM may ask for a picture of the screen. `assistant`: your own one, if GLM may ask it. `done` on the main thread; nil if nothing could answer.
+    /// `canSee`: GLM may ask for a picture of the screen. `assistant`: your own one, if GLM may ask it. `acts`: GLM may set alarms and open apps. `done` on the main thread; nil if nothing could answer.
     static func answer(_ question: String, selection: String?, earlier: [AskTurn] = [], online: Bool, canSee: Bool = false, assistant: Assistant? = nil,
-                       model: String, small: String, done: @escaping (String?, Source) -> Void) {
+                       acts: Bool = false, model: String, small: String, done: @escaping (String?, Source) -> Void) {
         func local() {
             guard !model.isEmpty else { return done(nil, .mac) }
             let messages = Ollama.askMessages(question, selection: selection, earlier: earlier)
@@ -166,8 +166,8 @@ enum AskVeu {
             }
         }
         guard online else { return local() }
-        let tools = [assistant?.tool(said: question, alone: selection == nil && earlier.allSatisfy { $0.assistant != nil })].compactMap { $0 }
-        let messages = Ollama.askMessages(question, selection: selection, earlier: earlier, canSee: canSee, assistant: tools.isEmpty ? nil : assistant?.name)
+        let tools = [assistant?.tool(said: question, alone: selection == nil && earlier.allSatisfy { $0.assistant != nil })].compactMap { $0 } + (acts ? MacTools.all : [])
+        let messages = Ollama.askMessages(question, selection: selection, earlier: earlier, canSee: canSee, assistant: assistant?.name, acts: acts)
         OnlineAI.chat(messages: messages, tools: tools) { reply, used in
             guard let reply else { return local() }
             let helper = used.contains(Assistant.toolName) ? assistant?.name : nil

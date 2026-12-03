@@ -25,6 +25,14 @@ enum SpeakerMute {
     /// True if sound now comes out of speakers in the room (not headphones).
     static var outputIsSpeaker: Bool { defaultOutput().map(isSpeaker) ?? false }
 
+    /// True if you'd hear nothing: muted, or the volume at zero.
+    static var outputIsSilent: Bool {
+        guard let device = defaultOutput() else { return true }
+        if let muted: UInt32 = get(device, kAudioDevicePropertyMute), muted != 0 { return true }
+        let volume: Float32? = get(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
+        return volume.map { $0 < 0.02 } ?? false
+    }
+
     /// Mutes the default output if it's a speaker in the room (built-in, a display, AirPlay).
     static func muteIfSpeakers() {
         guard mutedDevice == nil, let device = defaultOutput(), isSpeaker(device) else { return }

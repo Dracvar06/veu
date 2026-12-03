@@ -40,6 +40,8 @@ if let question = arg(after: "--ask") {
     let address = arg(after: "--assistant") ?? (app?.bool(forKey: "askAssistant") == true ? app?.string(forKey: "assistantURL") : nil)
     let assistant = address.flatMap { Assistant(name: app?.string(forKey: "assistantName") ?? "", address: $0) }
     Assistant.isTest = true
+    let acts = args.contains("--acts")  // alarms and apps, without anything really being set or opened
+    Alarms.shared.test = true
     var questions = [question]
     for (i, a) in args.enumerated() where a == "--then" && i + 1 < args.count { questions.append(args[i + 1]) }
     var turns: [AskTurn] = []
@@ -47,14 +49,40 @@ if let question = arg(after: "--ask") {
         func next() {
             guard turns.count < questions.count else { return done() }
             let q = questions[turns.count], sel = turns.isEmpty ? selected : nil, start = Date()
-            AskVeu.answer(q, selection: sel, earlier: turns, online: online, canSee: screen != nil, assistant: assistant, model: model, small: small) { answer, source in
+            AskVeu.answer(q, selection: sel, earlier: turns, online: online, canSee: screen != nil, assistant: assistant, acts: acts, model: model, small: small) { answer, source in
                 let (text, change) = Ollama.splitChange(answer ?? "(no answer)")
                 print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(!source.online ? "this Mac: " + model : "online" + (source.sawScreen ? ", LOOKED AT THE SCREEN" : "") + (source.assistant.map { ", ASKED \($0)" } ?? "")) | \(change ? "CHANGES THE TEXT" : "answer") | \(text)")
+                if acts { print("  alarms: " + Alarms.shared.all.map { "\($0.at.formatted(date: .numeric, time: .standard)) \($0.label)" }.joined(separator: " | ")) }
                 turns.append(AskTurn(question: q, selection: sel, answer: text, online: source.online, change: change, assistant: source.assistant))
                 next()
             }
         }
         next()
+    }
+}
+
+// `Veu --ring-test out.png`: a silent alarm 2 s from now. Draws its card, snoozes it and stops it.
+if let out = arg(after: "--ring-test") {
+    _ = NSApplication.shared
+    let alarms = Alarms.shared
+    alarms.test = true
+    runTest { done in
+        func after(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+        alarms.add(at: Date().addingTimeInterval(2), label: "Start walking to the meeting")
+        after(1.5) { print("before:", alarms.all.count, "set,", alarms.ringing.count, "ringing") }
+        after(2.6) {
+            print("now:", alarms.all.count, "set,", alarms.ringing.count, "ringing")
+            if let v = alarms.cardView, let image = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: image)
+                try? image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+            }
+            alarms.snooze()
+            print("snoozed:", alarms.ringing.count, "ringing, next in", Int((alarms.all.first?.at.timeIntervalSinceNow ?? 0).rounded()), "s")
+            alarms.remove(alarms.all)
+            print("removed:", alarms.all.count, "set; card gone:", alarms.cardView == nil)
+            for n in ["calendar", "Notes", "spotify", "Finder", "obsidian", "nothing like this"] { print(n, "->", MacTools.find(n)?.lastPathComponent ?? "none") }
+            done()
+        }
     }
 }
 
@@ -718,6 +746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             status = L("Needs the speech model")
         }
+        Alarms.shared.start()
         PhoneInbox.shared.onRecording = { [weak self] _, _ in self?.transcribeFromPhone() }
         phoneSub = prefs.$phoneInbox.removeDuplicates().sink { PhoneInbox.shared.set($0) }
         startHotkeyWhenAllowed()
@@ -1342,7 +1371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.indicator.show(.writing)
         AskVeu.answer(question, selection: isNew ? selected : nil, earlier: earlier,
                       online: self.prefs.askOnline, canSee: self.prefs.askSeesScreen,
-                      assistant: self.prefs.assistant,
+                      assistant: self.prefs.assistant, acts: self.prefs.askActs,
                       model: self.askModel, small: self.prefs.aiModel) { answer, source in
             self.session = .idle
             self.scheduleIdleUnload()
@@ -1478,6 +1507,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item(L("Open lectures folder"), #selector(openLectures)))
         menu.addItem(.separator())
 
+        let alarms = Alarms.shared.all
+        if !alarms.isEmpty {
+            let alarmItem = NSMenuItem(title: Lf("Alarms (%lld)", alarms.count), action: nil, keyEquivalent: "")
+            let alarmMenu = NSMenu()
+            alarmMenu.addItem(disabled(L("Click one to remove it")))
+            for alarm in alarms {
+                let time = alarm.at.formatted(Calendar.current.isDateInToday(alarm.at) ? .dateTime.hour().minute() : .dateTime.weekday().day().month().hour().minute())
+                let it = item("\(time)   \(alarm.label)", #selector(removeAlarm(_:)))
+                it.representedObject = alarm.id
+                alarmMenu.addItem(it)
+            }
+            alarmItem.submenu = alarmMenu
+            menu.addItem(alarmItem)
+        }
+
         let recentItem = NSMenuItem(title: L("Recent"), action: nil, keyEquivalent: "")
         let recentMenu = NSMenu()
         if prefs.history.isEmpty {
@@ -1527,6 +1571,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func pickLanguage(_ sender: NSMenuItem) { prefs.language = sender.representedObject as? String ?? "auto" }
+    @objc private func removeAlarm(_ sender: NSMenuItem) {
+        Alarms.shared.remove(Alarms.shared.all.filter { $0.id == sender.representedObject as? UUID })
+    }
     @objc private func openSettings() { SettingsWindowController.shared.show() }
     @objc private func openConversations() { SettingsWindowController.shared.show(tab: .conversations) }
     @objc private func copyLast() { Paster.copy(lastText) }

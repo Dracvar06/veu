@@ -322,3 +322,11 @@
 "Tailscale isn't connected on this Mac." = "Tailscale no està connectat en aquest Mac.";
 "Code" = "Codi";
 "New code" = "Codi nou";
+
+/* Alarms (Alarms.swift) */
+"Stop" = "Atura";
+"5 more minutes" = "5 minuts més";
+"Alarms (%lld)" = "Alarmes (%lld)";
+"Click one to remove it" = "Clica'n una per treure-la";
+"Let it set alarms and open apps on this Mac" = "Deixa que posi alarmes i obri aplicacions en aquest Mac";
+"\"Timer for 20 minutes\", \"alarm at 1:45\", \"open Calendar\". Alarms ring here, so the Mac has to be awake with the lid open. They're in the menu-bar icon too, where you can remove them." = "«Temporitzador de 20 minuts», «alarma a les 13:45», «obre Calendari». Les alarmes sonen aquí, així que el Mac ha d'estar despert i amb la tapa oberta. També són a la icona de la barra de menús, on les pots treure.";

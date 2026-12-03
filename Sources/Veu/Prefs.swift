@@ -112,6 +112,8 @@ final class Prefs: ObservableObject {
     @Published var askAssistant: Bool { didSet { d.set(askAssistant, forKey: "askAssistant") } }
     @Published var assistantURL: String { didSet { d.set(assistantURL, forKey: "assistantURL") } }
     @Published var assistantName: String { didSet { d.set(assistantName, forKey: "assistantName") } }
+    /// Ask Veu (online) may set alarms and open apps on this Mac.
+    @Published var askActs: Bool { didSet { d.set(askActs, forKey: "askActs") } }
     var assistant: Assistant? { askAssistant ? Assistant(name: assistantName, address: assistantURL) : nil }
     /// "Make it shorter" changes the selected text at once (off: shows it in the card first).
     @Published var askReplaces: Bool { didSet { d.set(askReplaces, forKey: "askReplaces") } }
@@ -219,6 +221,7 @@ final class Prefs: ObservableObject {
         askOnline = d.bool(forKey: "askOnline")
         askSeesScreen = d.bool(forKey: "askSeesScreen")
         askAssistant = d.bool(forKey: "askAssistant")
+        askActs = d.bool(forKey: "askActs")
         assistantURL = d.string(forKey: "assistantURL") ?? ""
         assistantName = d.string(forKey: "assistantName") ?? ""
         askReplaces = d.object(forKey: "askReplaces") as? Bool ?? true
@@ -352,7 +355,7 @@ final class Prefs: ObservableObject {
     func resetAll() {
         for key in ["shortcuts", "micKey", "language", "autoLanguages", "languageBoosts", "mainLanguage", "mainLanguageBoost", "aiModel", "styles", "defaultStyle", "removeFillers",
                     "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "echoAlwaysReady", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
-                    "keepLectureAudio", "phoneInbox", "phoneCode", "lectureSpeakers", "lectureContinueMinutes", "askModel", "askOnline", "askSeesScreen", "askAssistant", "assistantURL", "assistantName", "askReplaces", "keepConversations"] {
+                    "keepLectureAudio", "phoneInbox", "phoneCode", "lectureSpeakers", "lectureContinueMinutes", "askModel", "askOnline", "askSeesScreen", "askAssistant", "askActs", "assistantURL", "assistantName", "askReplaces", "keepConversations"] {
             d.removeObject(forKey: key)
         }
         lectureFolder = Self.defaultLectureFolder
@@ -371,6 +374,7 @@ final class Prefs: ObservableObject {
         askOnline = false
         askSeesScreen = false
         askAssistant = false
+        askActs = false
         assistantURL = ""
         assistantName = ""
         askReplaces = true
