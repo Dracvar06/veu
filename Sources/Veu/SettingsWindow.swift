@@ -336,6 +336,20 @@ struct KeysPane: View {
                 }
             }
         }
+        Card {
+            HStack {
+                Text("Microphone key (F5)").font(.headline)
+                Spacer()
+                Picker("", selection: $prefs.micKey) {
+                    Text("Leave it to macOS").tag("")
+                    ForEach(Action.allCases) { action in  // "Dictate (hold)" → "Dictate"
+                        Text(action.title.components(separatedBy: " (")[0]).tag(action.rawValue)
+                    }
+                }
+                .labelsHidden().frame(width: 230)
+            }
+            Hint(text: L("The key with a microphone on it, which macOS uses for Siri or its own dictation. Veu can use it too, besides the keys above. macOS gets it back when you quit Veu."))
+        }
     }
 
     private func binding(_ action: Action) -> Binding<KeyCombo> {

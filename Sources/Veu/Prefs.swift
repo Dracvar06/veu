@@ -87,6 +87,8 @@ final class Prefs: ObservableObject {
     private let d = UserDefaults.standard
 
     // Keys
+    /// What the key with a microphone on it (F5) does (an Action), or "" to leave it to macOS.
+    @Published var micKey: String { didSet { d.set(micKey, forKey: "micKey") } }
     @Published var shortcuts: [Action: KeyCombo] { didSet { save(shortcuts.mapKeys(\.rawValue), "shortcuts") } }
 
     // Language
@@ -193,6 +195,7 @@ final class Prefs: ObservableObject {
 
     private init() {
         let d = UserDefaults.standard
+        micKey = d.string(forKey: "micKey") ?? ""
         let savedKeys: [String: KeyCombo] = Self.load("shortcuts") ?? [:]
         shortcuts = Dictionary(uniqueKeysWithValues: Action.allCases.map { a in (a, savedKeys[a.rawValue] ?? a.defaultCombo) })
         language = d.string(forKey: "language") ?? "auto"
@@ -335,7 +338,7 @@ final class Prefs: ObservableObject {
     func renderOnly(online: Bool) { if askOnline != online { askOnline = online } }
 
     func resetAll() {
-        for key in ["shortcuts", "language", "autoLanguages", "languageBoosts", "mainLanguage", "mainLanguageBoost", "aiModel", "styles", "defaultStyle", "removeFillers",
+        for key in ["shortcuts", "micKey", "language", "autoLanguages", "languageBoosts", "mainLanguage", "mainLanguageBoost", "aiModel", "styles", "defaultStyle", "removeFillers",
                     "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "echoAlwaysReady", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
                     "keepLectureAudio", "lectureContinueMinutes", "askModel", "askOnline", "askSeesScreen", "askAssistant", "assistantURL", "assistantName", "askReplaces", "keepConversations"] {
             d.removeObject(forKey: key)
@@ -344,6 +347,7 @@ final class Prefs: ObservableObject {
         keepLectureAudio = true
         lectureContinueMinutes = 5
         shortcuts = Dictionary(uniqueKeysWithValues: Action.allCases.map { ($0, $0.defaultCombo) })
+        micKey = ""
         language = "auto"
         autoLanguages = Self.defaultAutoLanguages()
         languageBoosts = [:]

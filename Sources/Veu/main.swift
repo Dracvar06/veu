@@ -1,6 +1,7 @@
 import Combine
 import CoreAudio
 import AppKit
+import IOKit.hidsystem
 import AVFoundation
 import SwiftUI
 
@@ -57,6 +58,18 @@ if let question = arg(after: "--ask") {
     }
 }
 
+// `Veu --mic-key`: takes the microphone key and gives it back at once. Other remappings must stay the same.
+if args.contains("--mic-key") {
+    func show(_ label: String) {
+        let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+        print(label, IOHIDEventSystemClientCopyProperty(client, "UserKeyMapping" as CFString) as? [[String: Any]] ?? [])
+    }
+    show("before:")
+    print("taken:", MicKey.remap(true)); show("now:")
+    print("given back:", MicKey.remap(false)); show("after:")
+    exit(0)
+}
+
 // `Veu --join previous.md part.md`: adds a lecture part to the end of another (files are changed!).
 if let previous = arg(after: "--join"), let part = arg(after: previous) {
     let done = DispatchSemaphore(value: 0)
@@ -72,7 +85,7 @@ if let previous = arg(after: "--join"), let part = arg(after: previous) {
     RunLoop.main.run()
 }
 
-// `Veu --render-pane ai|conversations out.png`: a settings tab drawn offscreen, with sample data.
+// `Veu --render-pane ai|keys|conversations out.png`: a settings tab drawn offscreen, with sample data.
 if let tab = arg(after: "--render-pane"), let out = arg(after: tab) {
     MainActor.assumeIsolated {
         let state = SettingsState()
@@ -84,7 +97,7 @@ if let tab = arg(after: "--render-pane"), let out = arg(after: tab) {
             AskTurn(question: "I més formal?", answer: "Us informem que la reunió s'ha ajornat a dijous a les tres.")])
         let store = ConversationStore(file: nil, sample: [c, Conversation(turns: [AskTurn(question: "Quina és la capital de Noruega?", answer: "Oslo.")])])
         let view = VStack(alignment: .leading, spacing: 18) {
-            if tab == "ai" { AIPane(prefs: .shared, state: state) } else { ConversationsPane(prefs: .shared, store: store, open: c.id) }
+            if tab == "ai" { AIPane(prefs: .shared, state: state) } else if tab == "keys" { KeysPane(prefs: .shared) } else { ConversationsPane(prefs: .shared, store: store, open: c.id) }
         }.padding(24).frame(width: 550, alignment: .leading).background(Color(nsColor: .windowBackgroundColor))
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
@@ -531,6 +544,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let whisper = Whisper()
     private let recorder = AudioRecorder()
     private let hotkey = Hotkey()
+    private let micKey = MicKey()
+    private var micKeySub: AnyCancellable?
     private let indicator = Indicator()
     private var statusItem: NSStatusItem!
     private var status = L("Starting…")
@@ -615,6 +630,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkey.onPress = { [weak self] in self?.pressed($0) }
         hotkey.onRelease = { [weak self] in self?.released($0) }
         hotkey.onCancel = { [weak self] in self?.cancelled(escape: $0) }
+        micKey.onPress = { [weak self] in
+            if let self, let action = Action(rawValue: self.prefs.micKey) { self.pressed(action) }
+        }
+        micKey.onRelease = { [weak self] in
+            if let self, let action = Action(rawValue: self.prefs.micKey) { self.released(action) }
+        }
+        micKeySub = prefs.$micKey.map { Action(rawValue: $0) != nil }.removeDuplicates()
+            .sink { [weak self] in self?.micKey.set($0) }
 
         let settings = SettingsWindowController.shared.state
         settings.onDownloadModel = { [weak self] in self?.downloadModel() }
@@ -655,6 +678,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ note: Notification) {
+        micKey.set(false)  // the key goes back to macOS
         _ = stopRecording()
         whisper.unload(wait: true)
     }

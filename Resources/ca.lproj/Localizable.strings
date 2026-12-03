@@ -295,3 +295,8 @@
 "Address" = "Adreça";
 "Write its address. It can start with http:// only on your own network or Tailscale; anywhere else it needs https://." = "Escriu-ne l'adreça. Només pot començar per http:// a la teva xarxa o a Tailscale; a qualsevol altre lloc cal https://.";
 "Store its key once: run this in Terminal and paste the key when it asks." = "Desa'n la clau un sol cop: executa això al Terminal i enganxa-hi la clau quan te la demani.";
+
+/* The microphone key (0.12) */
+"Microphone key (F5)" = "Tecla del micròfon (F5)";
+"Leave it to macOS" = "Deixa-la per a macOS";
+"The key with a microphone on it, which macOS uses for Siri or its own dictation. Veu can use it too, besides the keys above. macOS gets it back when you quit Veu." = "La tecla que té un micròfon dibuixat, que macOS fa servir per a Siri o el seu dictat. Veu també la pot fer servir, a més de les tecles de dalt. Quan tanques Veu, torna a ser de macOS.";
