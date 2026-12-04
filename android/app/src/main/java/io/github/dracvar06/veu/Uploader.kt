@@ -28,6 +28,7 @@ object Uploader {
             readTimeout = 60_000
             instanceFollowRedirects = false
             setRequestProperty("Authorization", "Bearer " + Store.code(c))
+            setRequestProperty("X-Veu-Alarms", if (Store.macAlarms(c)) "1" else "0")  // whether the Mac may send alarms back
         }
 
     private fun result(code: Int) = when (code) { 200 -> Result.OK; 403 -> Result.WRONG_CODE; else -> Result.FAILED }

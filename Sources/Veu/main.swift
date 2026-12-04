@@ -42,6 +42,7 @@ if let question = arg(after: "--ask") {
     Assistant.isTest = true
     let acts = args.contains("--acts")  // alarms and apps, without anything really being set or opened
     Alarms.shared.test = true
+    PhoneAlarms.testAddress = arg(after: "--phone")  // "on", or "off" for a phone that doesn't answer
     var questions = [question]
     for (i, a) in args.enumerated() where a == "--then" && i + 1 < args.count { questions.append(args[i + 1]) }
     var turns: [AskTurn] = []
@@ -52,7 +53,7 @@ if let question = arg(after: "--ask") {
             AskVeu.answer(q, selection: sel, earlier: turns, online: online, canSee: screen != nil, assistant: assistant, acts: acts, model: model, small: small) { answer, source in
                 let (text, change) = Ollama.splitChange(answer ?? "(no answer)")
                 print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(!source.online ? "this Mac: " + model : "online" + (source.sawScreen ? ", LOOKED AT THE SCREEN" : "") + (source.assistant.map { ", ASKED \($0)" } ?? "")) | \(change ? "CHANGES THE TEXT" : "answer") | \(text)")
-                if acts { print("  alarms: " + Alarms.shared.all.map { "\($0.at.formatted(date: .numeric, time: .standard)) \($0.label)" }.joined(separator: " | ")) }
+                if acts { print("  alarms: " + Alarms.shared.all.map { "\($0.at.formatted(date: .numeric, time: .standard)) \($0.label)" }.joined(separator: " | ") + "  phone: " + PhoneAlarms.testPhone.map { "\($0.alarm.at.formatted(date: .numeric, time: .standard)) \($0.label)" }.joined(separator: " | ")) }
                 turns.append(AskTurn(question: q, selection: sel, answer: text, online: source.online, change: change, assistant: source.assistant))
                 next()
             }
@@ -333,22 +334,13 @@ if let out = arg(after: "--echo-test") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {  // like a Veu that has been open a while
                 line("playing=\(SpeakerMute.somethingIsPlaying()) speaker=\(SpeakerMute.outputIsSpeaker)")
                 do { try recorder.start() } catch { line("mic failed: \(error)"); return done() }
-                let t0 = Date()
-                recorder.startEchoCancellation { ok in
-                    let before = recorder.snapshot(lastSeconds: 60)
-                    line("echo cancellation ok=\(ok) after \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                        let all = recorder.stop()
-                        let cancelled = Array(all.suffix(all.count - before.count))
-                        line(String(format: "loudness before=%.4f cancelled=%.4f", AudioRecorder.rms(before), AudioRecorder.rms(cancelled)))
-                        whisper.transcribe(samples: all, language: "en", prompt: nil) { a, _ in
-                            line("whole recording heard: \(a.trimmingCharacters(in: .whitespaces))")
-                            whisper.transcribe(samples: cancelled, language: "en", prompt: nil) { b, _ in
-                                line("after take-over heard: \(b.trimmingCharacters(in: .whitespaces))")
-                                whisper.unload(wait: true)
-                                done()
-                            }
-                        }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                    let used = recorder.isUsingEcho, all = recorder.stop()
+                    line(String(format: "echo cancellation=%@ loudness=%.4f", used ? "yes" : "no", AudioRecorder.rms(all)))
+                    whisper.transcribe(samples: all, language: "en", prompt: nil) { a, _ in
+                        line("heard: \(a.trimmingCharacters(in: .whitespaces))")
+                        whisper.unload(wait: true)
+                        done()
                     }
                 }
             }
@@ -418,15 +410,16 @@ if let out = arg(after: "--first-test") {
             round += 1
             guard round <= 3 else { return done() }
             let t = Date()
+            if args.contains("--meanwhile"), round == 1 { recorder.prepareEchoCancellation() }  // set up just when you start talking
             do { try recorder.start() } catch { line("start error \(error)") }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            line("  start() took \(Int(Date().timeIntervalSince(t) * 1000)) ms")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                 let usingEcho = recorder.isUsingEcho
                 let samples = recorder.stop()
                 let nonzero = samples.filter { $0 != 0 }.count
                 line(String(format: "recording %d: %.1f s, loudness %.4f, non-silent samples %d%% (%@)", round,
                             Double(samples.count) / 16000, AudioRecorder.rms(samples), samples.isEmpty ? 0 : nonzero * 100 / samples.count,
                             usingEcho ? "echo cancellation" : "normal mic"))
-                _ = t
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { next() }
             }
         }
@@ -734,8 +727,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.didWake() }
         SpeakerMute.recoverAfterCrash()
         prepareSpeakerHandling()
-        speakerSub = prefs.$speakerMode.map { _ in () }.merge(with: prefs.$echoAlwaysReady.map { _ in () })
-            .dropFirst(2).sink { [weak self] _ in
+        speakerSub = prefs.$speakerMode.dropFirst().sink { [weak self] _ in
                 DispatchQueue.main.async { if self?.session == .idle { self?.prepareSpeakerHandling() } }
             }
         ModelManager.shared.reuseExistingCopy()
@@ -862,9 +854,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return recorder.stop()
     }
 
-    /// "Keep playing" keeps echo cancellation set up (the mic stays off, ~70 MB) so it takes over
-    /// the moment you start. Setting it up or freeing it makes macOS restart every app's sound for
-    /// a split second, so that's only done while nothing is playing.
+    /// "Keep playing" has echo cancellation ready only while something plays (and 20 s more). Never all the time, and never while
+    /// another app uses the microphone: just by being ready it makes every other microphone on the Mac almost silent
+    /// (2026-12-03: 20-40 dB quieter). Setting it up also makes macOS restart every app's sound for a split second.
     private func prepareSpeakerHandling() {
         speakerCheck?.invalidate()
         checkSpeakers()
@@ -878,14 +870,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard session == .idle else { return }
         let playing = SpeakerMute.somethingIsPlaying()
         if playing { lastPlaying = Date() }
-        if prefs.speakerMode == .keepPlaying, prefs.echoAlwaysReady {
-            if !playing { recorder.prepareEchoCancellation() }
-        } else if prefs.speakerMode == .keepPlaying {
-            // Saving memory (Settings › General › Advanced): ready only around playback.
-            if playing, SpeakerMute.outputIsSpeaker {
+        if prefs.speakerMode == .keepPlaying {
+            if SpeakerMute.microphoneInUse() || Date().timeIntervalSince(lastPlaying) > 20 {
+                if recorder.hasPreparedEcho { recorder.dropEchoCancellation() }
+            } else if playing, SpeakerMute.outputIsSpeaker {
                 recorder.prepareEchoCancellation()
-            } else if Date().timeIntervalSince(lastPlaying) > 20 {
-                recorder.dropEchoCancellation()
             }
         } else if !playing {
             recorder.dropEchoCancellation()
@@ -899,8 +888,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Learns from your corrections right after a dictation.
     private let corrections = CorrectionWatcher()
     private var suggestedWord: (String, String)?
-    /// "Keep playing": echo cancellation has taken over, so the speakers are on again.
-    private var echoOn = false
     private var speakerSub: AnyCancellable?
     /// Decided by the first previews so later ones don't detect the language every time.
     private var previewLanguage: String?
@@ -948,7 +935,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Something playing on the speakers? Keep it playing and cancel it, or mute it.
         let speakers = prefs.speakerMode != .off && SpeakerMute.outputIsSpeaker
         let keepPlaying = speakers && prefs.speakerMode == .keepPlaying && SpeakerMute.somethingIsPlaying()
-        echoOn = false
         do {
             try recorder.start()
         } catch {
@@ -990,21 +976,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         indicator.model.live = ""
         indicator.show(action == .ask ? .command : action == .handsFree ? .handsFree : .listening)
         if prefs.livePreview { startLivePreview() }
-        if speakers, prefs.speakerMode == .mute {
+        // Echo cancellation was ready: already recording through it, and what's playing goes on. If not, mute this time:
+        // setting it up now would stop the microphone while you talk. It's prepared a moment after something starts playing.
+        if speakers, prefs.speakerMode == .mute || (keepPlaying && !recorder.isUsingEcho) {
             // After the start sound has played.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                 guard let self, case .recording = self.session else { return }
                 SpeakerMute.muteIfSpeakers()
-            }
-        }
-        if recorder.isUsingEcho {
-            echoOn = true  // it was ready: already recording through it
-        } else if keepPlaying {
-            // Not ready yet: start it now and switch over when it's running.
-            recorder.startEchoCancellation { [weak self] ok in
-                guard let self, case .recording = self.session else { return }
-                self.echoOn = ok
-                if !ok { SpeakerMute.muteIfSpeakers() }  // couldn't start: mute instead
             }
         }
     }

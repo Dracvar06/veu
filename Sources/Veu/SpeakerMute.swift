@@ -11,15 +11,34 @@ enum SpeakerMute {
     private static var savedVolume: Float32?
     private static let crashKey = "speakersMutedByVeu"
 
-    /// True if any app is playing (or holding open) sound on the default output.
-    static func somethingIsPlaying() -> Bool {
-        guard let device = defaultOutput() else { return false }
-        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
-                                                 mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        var running = UInt32(0)
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &running) == noErr && running != 0
+    /// True if an app is playing (or holding open) sound. Veu's own sounds don't count, and neither does macOS's speech
+    /// service, which can hold the speakers open for hours without playing anything.
+    static func somethingIsPlaying() -> Bool { anotherApp(kAudioProcessPropertyIsRunningOutput) }
+
+    /// True if another app is recording or in a call.
+    static func microphoneInUse() -> Bool { anotherApp(kAudioProcessPropertyIsRunningInput) }
+
+    private static func anotherApp(_ running: AudioObjectPropertySelector) -> Bool {
+        func property<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ empty: T) -> T? {
+            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            var value = empty, size = UInt32(MemoryLayout<T>.size)
+            return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr ? value : nil
+        }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(0)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return false }
+        var apps = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &apps) == noErr else { return false }
+        return apps.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).contains { app in
+            guard property(app, running, UInt32(0)) == 1,
+                  let pid = property(app, kAudioProcessPropertyPID, pid_t(0)), pid != getpid() else { return false }
+            var path = [CChar](repeating: 0, count: 4096)
+            proc_pidpath(pid, &path, UInt32(path.count))
+            let name = String(cString: path).lowercased()
+            return !["corespeech", "historicalaudiod"].contains { name.contains($0) }
+        }
     }
 
     /// True if sound now comes out of speakers in the room (not headphones).

@@ -90,7 +90,7 @@ class MainActivity : Activity() {
         setContentView(scroll)
     }
 
-    override fun onResume() { super.onResume(); shown = ""; handler.post(tick); SendJob.schedule(this) }
+    override fun onResume() { super.onResume(); shown = ""; handler.post(tick); SendJob.schedule(this); MacService.update(this) }
     override fun onPause() { handler.removeCallbacks(tick); super.onPause() }
 
     private fun begin() {
@@ -102,6 +102,7 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
+        if (code != 1) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) RecordService.send(this, RecordService.START)
         else say(getString(R.string.mic_needed))
     }
@@ -122,12 +123,38 @@ class MainActivity : Activity() {
         bars.add(if (on) RecordService.level() else 0f, on)
         // The list only changes when something in it did.
         val all = Store.all(this).filter { it.started != RecordService.current?.started }
-        val now = all.joinToString { "${it.started}${it.sent}" } + Uploader.sending
+        val alarms = Alarms.all(this)
+        val now = all.joinToString { "${it.started}${it.sent}" } + Uploader.sending + alarms.joinToString { it.id }
         if (now == shown) return
         shown = now
         list.removeAllViews()
+        for (a in alarms) list.addView(card(a), row(wide, fit, 10))
         if (all.isEmpty()) list.addView(text(getString(R.string.none), 15f, R.color.soft).apply { gravity = Gravity.CENTER }, row(wide, fit))
         for (r in all) list.addView(card(r), row(wide, fit, 10))
+    }
+
+    private fun card(a: Alarm) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = shape(R.color.card, 18, true)
+        setPadding(dp(18), dp(12), dp(10), dp(12))
+        val words = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val day = if (DateUtils.isToday(a.at)) "" else DateUtils.formatDateTime(context, a.at, DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_ALL) + ", "
+        words.addView(text("⏰ $day${a.clock(context)}", 17f, bold = true))
+        if (a.label.isNotEmpty()) words.addView(text(a.label, 15f, R.color.soft))
+        addView(words, LinearLayout.LayoutParams(0, fit, 1f))
+        addView(Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+            setText(R.string.cancel_alarm); isAllCaps = false; textSize = 15f; setTextColor(getColor(R.color.red))
+            setOnClickListener { Alarms.remove(context, a.id) }
+        })
+    }
+
+    /** What Android wants you to allow before an alarm can be trusted. */
+    private fun askForAlarms() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        // Otherwise the Mac can't reach a phone that has been lying still for a while.
+        if (!getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
+            runCatching { startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
     }
 
     private fun card(r: Recording) = LinearLayout(this).apply {
@@ -179,13 +206,16 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
         val auto = CheckBox(this).apply { setText(R.string.auto); isChecked = Store.auto(context) }
+        val alarms = CheckBox(this).apply { setText(R.string.mac_alarms); isChecked = Store.macAlarms(context) }
         val answer = text("", 15f, bold = true)
-        for (v in listOf(address, code, auto, answer)) box.addView(v, row(wide, fit, 8))
+        for (v in listOf(address, code, auto, alarms, answer)) box.addView(v, row(wide, fit, 8))
         val dialog = AlertDialog.Builder(this).setTitle(R.string.mac).setView(ScrollView(this).apply { addView(box) })
             .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.save, null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                Store.save(this, address.text.toString(), code.text.toString(), auto.isChecked)
+                Store.save(this, address.text.toString(), code.text.toString(), auto.isChecked, alarms.isChecked)
+                MacService.update(this)
+                if (alarms.isChecked) askForAlarms()
                 answer.text = "…"
                 val app = applicationContext
                 thread { val r = Uploader.hello(app); runOnUiThread { answer.text = message(r); if (r == Uploader.Result.OK) SendJob.schedule(app) } }

@@ -9,8 +9,8 @@ final class AudioRecorder {
 
     /// The microphone as it is (starts instantly).
     private var engine: AVAudioEngine?
-    /// The microphone with Apple's echo cancellation (takes ~1.5 s to start, so it takes over
-    /// from `engine` once it's ready).
+    /// The microphone with Apple's echo cancellation. It's only used when it was set up beforehand (`spareEcho`): setting it up while
+    /// the normal microphone records makes macOS stop that one for 1-3 s (2026-12-03: the first words were lost).
     private var echoEngine: AVAudioEngine?
     private var useEcho = false
     /// Echo cancellation already set up but not running (the mic stays off), so it starts
@@ -20,8 +20,6 @@ final class AudioRecorder {
     /// Echo cancellation is created and freed here, one at a time. Two at once lock each other inside macOS for good,
     /// and then everything that touches the microphone waits forever (2026-12-03: quick F5 presses froze Veu).
     private static let echoQueue = DispatchQueue(label: "veu.echo", qos: .userInitiated)
-    /// A quick tap (to write) shouldn't set up echo cancellation at all.
-    private static let echoDelay = 0.4
     private var spareObserver: NSObjectProtocol?
     /// Bumped on every start/stop so a slow echo start that arrives too late is thrown away.
     private var generation = 0
@@ -30,6 +28,9 @@ final class AudioRecorder {
     /// When the microphone last gave real sound (not exact silence). Read under `lock`.
     private var lastSound = Date()
     private var watchdog: Timer?
+    /// When this recording was asked for, until its first real sound (for the log). Under `lock`.
+    private var waitingSince: Date?
+    private var configObserver: NSObjectProtocol?
     /// Between start() and stop(), even while the microphone is being restarted.
     private var active = false
 
@@ -50,7 +51,7 @@ final class AudioRecorder {
         lock.lock(); samples.removeAll(keepingCapacity: true); lock.unlock()
         level = 0
         paused = false
-        lock.lock(); lastSound = Date(); lock.unlock()
+        lock.lock(); lastSound = Date(); waitingSince = Date(); lock.unlock()
         active = true
         startWatchdog()
         // While echo cancellation is set up, macOS gives every other microphone in Veu pure
@@ -66,6 +67,7 @@ final class AudioRecorder {
         }
         do {
             engine = try makeEngine(echo: false, gen: generation)
+            watchConfiguration()
         } catch let error as NSError where error.domain != "Veu" {
             // macOS didn't hand the microphone over yet (e.g. right after echo cancellation was
             // freed): the watchdog tries again in a moment.
@@ -80,9 +82,21 @@ final class AudioRecorder {
         watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self, self.active, !self.paused else { return }
             self.lock.lock(); let quiet = Date().timeIntervalSince(self.lastSound); self.lock.unlock()
-            guard quiet > 1.2 else { return }
+            // (While echo cancellation is being set up nothing else gets sound: it takes over the moment it's ready.)
+            guard quiet > (self.preparingEcho ? 6 : 1.2) else { return }
             self.lock.lock(); self.lastSound = Date(); self.lock.unlock()  // give the restart time
             self.restartMic()
+        }
+    }
+
+    /// macOS stops the microphone when the sound devices change (AirPods connecting...): start it again at once.
+    private func watchConfiguration() {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = engine.map { engine in
+            NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+                guard let self, self.active, self.engine === engine, !self.preparingEcho, !engine.isRunning else { return }
+                self.restartMic()
+            }
         }
     }
 
@@ -99,43 +113,10 @@ final class AudioRecorder {
         useEcho = false
         do {
             engine = try makeEngine(echo: false, gen: generation)
-            Log.write("microphone gave no sound; restarted it (was echo: \(wasEcho))")
+            watchConfiguration()
+            Log.write("microphone stopped; restarted it (was echo: \(wasEcho))")
         } catch {
             Log.write("microphone restart failed: \(error.localizedDescription)")
-        }
-    }
-
-    /// "Keep playing": starts Apple's echo cancellation (the one FaceTime uses) in the
-    /// background and switches the recording over to it when it's ready, so sound playing on
-    /// the speakers is taken out of the microphone. `ready(true)` is called on the main thread
-    /// once it has taken over (`ready(false)` if it couldn't start), and not at all if you already stopped.
-    func startEchoCancellation(ready: @escaping (Bool) -> Void) {
-        let gen = generation
-        let spare = takeSpare()
-        Self.echoQueue.asyncAfter(deadline: .now() + Self.echoDelay) {
-            guard gen == self.generation else { return }  // you already stopped (a spare is freed here, on this queue)
-            let started = Date()
-            let echo: AVAudioEngine?
-            do { echo = try self.makeEngine(echo: true, gen: gen, reuse: spare) } catch {
-                Log.write("echo cancellation failed: \(error.localizedDescription)")
-                echo = nil
-            }
-            DispatchQueue.main.async {
-                guard let echo else { return ready(false) }
-                guard gen == self.generation, self.engine != nil else {  // you already stopped
-                    echo.inputNode.removeTap(onBus: 0)
-                    echo.stop()
-                    Self.free(echo)
-                    return
-                }
-                self.echoEngine = echo
-                self.useEcho = true
-                self.engine?.inputNode.removeTap(onBus: 0)
-                self.engine?.stop()
-                self.engine = nil
-                Log.write("echo cancellation on after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-                ready(true)
-            }
         }
     }
 
@@ -150,7 +131,20 @@ final class AudioRecorder {
             DispatchQueue.main.async {
                 self.preparingEcho = false
                 guard let engine else { return }
-                self.keepSpare(engine)
+                guard self.active, !self.useEcho else { return self.keepSpare(engine) }
+                // You started talking meanwhile, and the normal microphone has gone silent because of this one: go on with it.
+                self.generation += 1
+                if let old = self.engine {
+                    old.inputNode.removeTap(onBus: 0)
+                    old.stop()
+                }
+                self.engine = nil
+                self.useEcho = true
+                do { self.echoEngine = try self.makeEngine(echo: true, gen: self.generation, reuse: engine) } catch {
+                    self.useEcho = false
+                    Self.free(engine)
+                    self.restartMic()
+                }
             }
         }
     }
@@ -246,6 +240,8 @@ final class AudioRecorder {
 
     private func stopEngines() {
         active = false
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
         watchdog?.invalidate()
         watchdog = nil
         generation += 1
@@ -281,7 +277,10 @@ final class AudioRecorder {
         lock.lock()
         samples.append(contentsOf: converted)
         if real { lastSound = Date() }
+        let waited = real ? waitingSince.map { Date().timeIntervalSince($0) } : nil
+        if real { waitingSince = nil }
         lock.unlock()
+        if let waited { Log.write("microphone: first sound after \(Int(waited * 1000)) ms\(mono != nil ? " (echo cancellation)" : "")") }
     }
 
     static func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter?,

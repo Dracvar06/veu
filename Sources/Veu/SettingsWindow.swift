@@ -261,18 +261,8 @@ struct GeneralPane: View {
                 ForEach(SpeakerMode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.radioGroup)
-            Text("So they aren't written down. “Keep playing” uses Apple's echo cancellation (the one FaceTime uses) to take the sound out of what the microphone hears, and the sound never stops. Veu keeps it ready (about 70 MB, mic off) so it starts at once, and sets it up only while nothing is playing so you never hear a gap (you can change this under Advanced). Headphones are never touched: their sound doesn't reach the microphone. Lectures never change the sound.")
+            Text("So they aren't written down. Muting is the safe choice, and the sound comes back the moment you stop. “Keep playing” uses Apple's echo cancellation (the one FaceTime uses) to take the sound out of what the microphone hears. It has limits: when something starts playing, the sound may cut out for a moment, and while it plays, other apps' microphones are very quiet. (Veu doesn't do it while another app is using the microphone: then it mutes.) Headphones are never touched: their sound doesn't reach the microphone. Lectures never change the sound.")
                 .font(.callout).foregroundStyle(.secondary)
-            if prefs.speakerMode == .keepPlaying {
-                DisclosureGroup("Advanced") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Toggle("Keep echo cancellation ready all the time (about 70 MB)", isOn: $prefs.echoAlwaysReady)
-                        Text("Off: Veu sets it up only when something starts playing and frees it 20 s after the sound stops. That saves the memory, but the sound may cut out for a moment just after a video starts.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    .padding(.top, 4)
-                }
-            }
         }
         Card {
             HStack {
@@ -583,7 +573,7 @@ struct AIPane: View {
                     }
                 }
                 Toggle("Let it set alarms and open apps on this Mac", isOn: $prefs.askActs)
-                Hint(text: L("\"Timer for 20 minutes\", \"alarm at 1:45\", \"open Calendar\". Alarms ring here, so the Mac has to be awake with the lid open. They're in the menu-bar icon too, where you can remove them."))
+                Hint(text: L("\"Timer for 20 minutes\", \"alarm at 1:45\", \"open Calendar\". Alarms ring on your phone if the Veu app is connected, or here: then the Mac has to be awake with the lid open. The ones here are in the menu-bar icon, where you can remove them."))
                 Toggle("Let it ask your own assistant", isOn: $prefs.askAssistant)
                 Hint(text: L("Only if you run one yourself, for example on a home server: it can then answer about your calendar, email or plans. Its answers are sent to Hetzner with your question. The README explains how to connect one."))
                 if prefs.askAssistant {

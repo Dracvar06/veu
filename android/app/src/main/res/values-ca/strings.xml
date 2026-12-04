@@ -33,4 +33,11 @@
     <string name="mic_failed">No s\'ha pogut obrir el micròfon. El fa servir una altra aplicació?</string>
     <string name="space">Gairebé no queda espai al mòbil: s\'ha desat</string>
     <string name="channel">Gravació</string>
+    <string name="alarm">Alarma</string>
+    <string name="stop_alarm">Atura</string>
+    <string name="snooze">5 minuts més</string>
+    <string name="missed">Alarma perduda: %1$s</string>
+    <string name="cancel_alarm">Treu-la</string>
+    <string name="mac_channel">A punt per a les alarmes del Mac</string>
+    <string name="mac_alarms">Fes sonar aquí les alarmes que demano a Veu al Mac</string>
 </resources>

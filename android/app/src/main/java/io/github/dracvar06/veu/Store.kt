@@ -27,6 +27,8 @@ object Store {
     fun address(c: Context) = prefs(c).getString("address", "")!!
     fun code(c: Context) = prefs(c).getString("code", "")!!
     fun auto(c: Context) = prefs(c).getBoolean("auto", true)
-    fun save(c: Context, address: String, code: String, auto: Boolean) =
-        prefs(c).edit().putString("address", address.trim()).putString("code", code.trim().uppercase()).putBoolean("auto", auto).apply()
+    /** Veu on the Mac may set alarms here. */
+    fun macAlarms(c: Context) = prefs(c).getBoolean("macAlarms", false)
+    fun save(c: Context, address: String, code: String, auto: Boolean, macAlarms: Boolean) =
+        prefs(c).edit().putString("address", address.trim()).putString("code", code.trim().uppercase()).putBoolean("auto", auto).putBoolean("macAlarms", macAlarms).apply()
 }

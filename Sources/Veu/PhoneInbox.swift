@@ -64,6 +64,17 @@ final class PhoneInbox {
         }
     }
 
+    private static func plain(_ endpoint: NWEndpoint) -> String? {
+        guard case .hostPort(let host, _) = endpoint else { return nil }
+        let b: [UInt8]
+        switch host {
+        case .ipv4(let a): b = [UInt8](a.rawValue)
+        case .ipv6(let a): b = [UInt8](a.rawValue.suffix(4))
+        default: return nil
+        }
+        return b.count == 4 && b[0] == 100 && b[1] & 0xC0 == 64 ? b.map(String.init).joined(separator: ".") : nil
+    }
+
     private func serve(_ c: NWConnection) {
         guard Self.allowed(c.endpoint) else { return c.cancel() }
         c.start(queue: queue)
@@ -98,6 +109,10 @@ final class PhoneInbox {
         let code = DispatchQueue.main.sync { Prefs.shared.phoneCode }
         guard !code.isEmpty, let given = header("authorization"), Self.same(given, "Bearer " + code) else { return answer(c, 403, "wrong code") }
         guard request.count >= 2, let url = URLComponents(string: String(request[1])) else { return answer(c, 400, "?") }
+        // The phone says whether it rings alarms for this Mac. Then this is where to send them.
+        if let alarms = header("x-veu-alarms"), let address = Self.plain(c.endpoint) {
+            UserDefaults.standard.set(alarms == "1" ? address : nil, forKey: PhoneAlarms.addressKey)
+        }
         if request[0] == "GET", url.path == "/hello" { return answer(c, 200, "Veu") }
         guard request[0] == "PUT", url.path == "/recording",
               let ms = url.queryItems?.first(where: { $0.name == "started" })?.value.flatMap(Double.init), ms > 1_600_000_000_000,

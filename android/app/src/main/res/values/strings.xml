@@ -33,4 +33,11 @@
     <string name="mic_failed">The microphone couldn\'t start. Is another app using it?</string>
     <string name="space">Almost no space left on the phone: saved</string>
     <string name="channel">Recording</string>
+    <string name="alarm">Alarm</string>
+    <string name="stop_alarm">Stop</string>
+    <string name="snooze">5 more minutes</string>
+    <string name="missed">Missed alarm: %1$s</string>
+    <string name="cancel_alarm">Cancel</string>
+    <string name="mac_channel">Ready for alarms from my Mac</string>
+    <string name="mac_alarms">Ring the alarms I ask Veu for on my Mac</string>
 </resources>
