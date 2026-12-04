@@ -18,12 +18,13 @@ enum SpeakerMute {
     /// True if another app is recording or in a call.
     static func microphoneInUse() -> Bool { anotherApp(kAudioProcessPropertyIsRunningInput) }
 
+    private static func property<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ empty: T) -> T? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var value = empty, size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr ? value : nil
+    }
+
     private static func anotherApp(_ running: AudioObjectPropertySelector) -> Bool {
-        func property<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ empty: T) -> T? {
-            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-            var value = empty, size = UInt32(MemoryLayout<T>.size)
-            return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr ? value : nil
-        }
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
                                                  mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var size = UInt32(0)
@@ -38,6 +39,13 @@ enum SpeakerMute {
             proc_pidpath(pid, &path, UInt32(path.count))
             let name = String(cString: path).lowercased()
             return !["corespeech", "historicalaudiod"].contains { name.contains($0) }
+        }
+    }
+
+    /// The default microphone and output, to notice when they change.
+    static func devices() -> [AudioDeviceID] {
+        [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice].map { selector in
+            property(AudioObjectID(kAudioObjectSystemObject), selector, AudioDeviceID(0)) ?? 0
         }
     }
 

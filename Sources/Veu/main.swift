@@ -331,8 +331,8 @@ if let out = arg(after: "--echo-test") {
     runTest { done in
         whisper.load(path: Settings.modelURL.path) { _ in
             recorder.prepareEchoCancellation()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {  // like a Veu that has been open a while
-                line("playing=\(SpeakerMute.somethingIsPlaying()) speaker=\(SpeakerMute.outputIsSpeaker)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + (args.contains("--early") ? 0.5 : 5)) {  // like a Veu that has been open a while
+                line("playing=\(SpeakerMute.somethingIsPlaying()) speaker=\(SpeakerMute.outputIsSpeaker) prepared=\(recorder.hasPreparedEcho)")
                 do { try recorder.start() } catch { line("mic failed: \(error)"); return done() }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
                     let used = recorder.isUsingEcho, all = recorder.stop()
@@ -425,6 +425,16 @@ if let out = arg(after: "--first-test") {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { next() }
     }
+}
+
+// `Veu --playing`: what Veu thinks other apps are doing, for 6 seconds.
+if args.contains("--playing") {
+    print("microphone and output:", SpeakerMute.devices())
+    for _ in 0..<6 {
+        print("playing:", SpeakerMute.somethingIsPlaying(), " microphone in use:", SpeakerMute.microphoneInUse())
+        Thread.sleep(forTimeInterval: 1)
+    }
+    exit(0)
 }
 
 if args.contains("--speakers") {

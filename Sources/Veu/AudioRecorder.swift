@@ -140,6 +140,7 @@ final class AudioRecorder {
                 }
                 self.engine = nil
                 self.useEcho = true
+                self.lock.lock(); self.lastSound = Date(); self.lock.unlock()  // the silence until now wasn't its fault
                 do { self.echoEngine = try self.makeEngine(echo: true, gen: self.generation, reuse: engine) } catch {
                     self.useEcho = false
                     Self.free(engine)
@@ -172,11 +173,13 @@ final class AudioRecorder {
     private func keepSpare(_ engine: AVAudioEngine) {
         dropEchoCancellation()
         spareEcho = engine
+        let devices = SpeakerMute.devices()
         // Mic or speakers changed (AirPods...): it's set up again for the new ones the next
         // time nothing is playing.
         spareObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
                                                                object: engine, queue: .main) { [weak self] _ in
-            self?.dropEchoCancellation()
+            // (Setting it up sends this too, with the same devices as before.)
+            if SpeakerMute.devices() != devices { self?.dropEchoCancellation() }
         }
     }
 

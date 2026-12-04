@@ -261,7 +261,7 @@ struct GeneralPane: View {
                 ForEach(SpeakerMode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.radioGroup)
-            Text("So they aren't written down. Muting is the safe choice, and the sound comes back the moment you stop. “Keep playing” uses Apple's echo cancellation (the one FaceTime uses) to take the sound out of what the microphone hears. It has limits: when something starts playing, the sound may cut out for a moment, and while it plays, other apps' microphones are very quiet. (Veu doesn't do it while another app is using the microphone: then it mutes.) Headphones are never touched: their sound doesn't reach the microphone. Lectures never change the sound.")
+            Text("So they aren't written down. Muting is the safe choice, and the sound comes back the moment you stop. “Keep playing” uses Apple's echo cancellation (the one FaceTime uses) to take the sound out of what the microphone hears. It has limits: when something starts playing, the sound may cut out for a moment and your first words may be lost if you start talking right then, and while it plays, other apps' microphones are very quiet. (Veu doesn't do it while another app is using the microphone: then it mutes.) Headphones are never touched: their sound doesn't reach the microphone. Lectures never change the sound.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         Card {
