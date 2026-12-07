@@ -40,7 +40,13 @@ W=/opt/homebrew/opt/whisper-cpp/lib
 G=/opt/homebrew/opt/ggml
 OMP=/opt/homebrew/opt/libomp/lib/libomp.dylib
 FW=$APP/Contents/Frameworks
-cp $W/libwhisper.1.dylib $G/lib/libggml.0.dylib $G/lib/libggml-base.0.dylib $FW/
+cp $W/libwhisper.1.dylib $FW/
+# The ggml files that whisper.cpp and Veu were linked against. If Homebrew upgraded ggml but not
+# whisper.cpp (Dec 2026: ggml 1.2 while whisper.cpp 1.9.1 wanted ggml 0.x), stop before installing.
+for d in $(otool -L $W/libwhisper.1.dylib .build/release/Veu | awk '{print $1}' | grep -E '/libggml[^/]*\.dylib$' | xargs -n1 basename | sort -u); do
+  [[ -f $G/lib/$d ]] || { echo "whisper.cpp needs $d, which Homebrew's ggml doesn't have: run brew upgrade whisper-cpp. Nothing installed."; exit 1; }
+  cp $G/lib/$d $FW/
+done
 cp $G/libexec/libggml-*.so $FW/
 [[ -f $OMP ]] && cp $OMP $FW/
 chmod u+w $FW/*
@@ -62,6 +68,9 @@ for dep in $(otool -L $BIN | awk 'NR>1 {print $1}' | grep -E '^/opt/homebrew'); 
 done
 install_name_tool -add_rpath @executable_path/../Frameworks $BIN 2>/dev/null || true
 if otool -L $BIN $FW/* | grep -q /opt/homebrew; then echo "Warning: still linked to Homebrew"; fi
+for dep in $(otool -L $BIN $FW/* | awk '{print $1}' | grep -E '^@rpath/lib(ggml|whisper|omp)' | sort -u); do
+  [[ -f $FW/${dep#@rpath/} ]] || { echo "Veu needs ${dep#@rpath/}, which isn't bundled. Nothing installed."; exit 1; }
+done
 
 # --- Sign (your Apple Development certificate keeps permissions between builds) ---
 IDENTITY=$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')

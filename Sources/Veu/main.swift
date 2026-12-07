@@ -449,6 +449,12 @@ if let text = arg(after: "--clean") {
     exit(0)
 }
 
+// `Veu --echo "text"`: removes an echo of your word list (what Whisper sometimes writes in a pause).
+if let text = arg(after: "--echo") {
+    print(Whisper.withoutEchoedPrompt(text, prompt: Prefs.shared.whisperPrompt))
+    exit(0)
+}
+
 // `Veu --ai MODEL STYLE "text"`: AI cleanup in a style (casual, proper, tidy).
 if let i = args.firstIndex(of: "--ai"), i + 3 < args.count {
     let style = WritingStyle(rawValue: args[i + 2]) ?? .tidy

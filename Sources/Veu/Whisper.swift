@@ -210,7 +210,38 @@ final class Whisper {
                      prompt: String?) -> (String, String) {
         let (segments, used) = runSegments(samples: samples, language: requested, candidates: candidates,
                                            prompt: prompt, timestamps: false)
-        return (segments.map(\.text).joined(), used)
+        return (Self.withoutEchoedPrompt(segments.map(\.text).joined(), prompt: prompt), used)
+    }
+
+    /// In a pause, Whisper sometimes writes out its hint (your word list) as if you had said it:
+    /// "…I was confused IA, Raspberry Pi, Obsidian, UCSB, DeepSeek, Codex It's…" (Eloi, Dec 6).
+    /// Removes a run of 4 or more of your words (3 if the list is short) separated by commas and in
+    /// the same order as the list. Nobody says their own word list in order, so real speech stays.
+    static func withoutEchoedPrompt(_ text: String, prompt: String?) -> String {
+        guard let prompt, !prompt.isEmpty else { return text }
+        let list = prompt.components(separatedBy: ", ").map { $0.lowercased() }
+        guard list.count >= 3 else { return text }
+        let need = min(4, list.count)
+        let item = "(?:" + list.sorted { $0.count > $1.count }
+            .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")"
+        let pattern = #"(?i)(?<![\p{L}\p{N}])"# + item + #"(?:\s*[,;]\s*"# + item + "){\(need - 1),}" + #"(?![\p{L}\p{N}])[.,;]?"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        var out = text
+        var removed = 0
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+            guard let range = Range(match.range, in: out) else { continue }
+            let parts = out[range].split(whereSeparator: { $0 == "," || $0 == ";" })
+                .map { $0.trimmingCharacters(in: .whitespaces.union(.punctuationCharacters)).lowercased() }
+            let places = parts.compactMap { list.firstIndex(of: $0) }
+            guard places.count == parts.count, zip(places, places.dropFirst()).allSatisfy({ $0 < $1 }) else { continue }
+            out.replaceSubrange(range, with: " ")
+            removed += 1
+        }
+        guard removed > 0 else { return text }
+        Log.write("removed \(removed) echo(es) of the word list from the transcript")
+        out = out.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+        // Keep a leading space if there was one (segments start with one and are joined as they are).
+        return text.hasPrefix(" ") ? " " + out.trimmingCharacters(in: .whitespaces) : out.trimmingCharacters(in: .whitespaces)
     }
 
     /// Must run on `queue`.
@@ -284,11 +315,13 @@ final class Whisper {
                     words[words.count - 1].p = min(words[words.count - 1].p, p)
                 }
             }
-            if let text = whisper_full_get_segment_text(context, i) {
+            if let raw = whisper_full_get_segment_text(context, i) {
+                let text = Self.withoutEchoedPrompt(String(cString: raw), prompt: prompt)
+                if text.trimmingCharacters(in: .whitespaces).isEmpty { continue }
                 // Whisper times are in hundredths of a second.
                 segments.append(Segment(start: Double(whisper_full_get_segment_t0(context, i)) / 100,
                                         end: Double(whisper_full_get_segment_t1(context, i)) / 100,
-                                        text: String(cString: text)))
+                                        text: text))
             }
         }
         let usedLanguage = whisper_lang_str(whisper_full_lang_id(context)).map { String(cString: $0) } ?? language
