@@ -21,7 +21,7 @@ enum WritingStyle: String, Codable, CaseIterable, Identifiable {
         case .casual: return L("Everything Tidy does, written like a chat message: lighter punctuation and no full stop at the end.")
         case .proper: return L("Everything Tidy does, with full sentences and proper punctuation, for email and documents.")
         case .tidy: return L("Removes ums, false starts and repeated words, tries to fix misheard words, and fixes punctuation. Keeps your words.")
-        case .exact: return L("Exactly what you said, no AI. Best for code and Terminal.")
+        case .exact: return L("What you said, without ums and stutters, no AI. Best for code and Terminal.")
         }
     }
 }

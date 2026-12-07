@@ -1240,7 +1240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func runDictation(_ samples: [Float], style: WritingStyle) {
         transcribe(samples) { [weak self] raw in
             guard let self else { return }
-            var basic = self.prefs.applyFixes(TextCleaner.clean(raw, removeFillers: self.prefs.removeFillers && style != .exact),
+            var basic = self.prefs.applyFixes(TextCleaner.clean(raw, removeFillers: self.prefs.removeFillers),
                                               .confidence(self.whisper.lastWords))
             if style != .exact { basic = TextCleaner.applyBreakWords(basic) }  // "nova línia", "punt i a part"
             let model = self.prefs.aiModel

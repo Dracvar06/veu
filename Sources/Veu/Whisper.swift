@@ -208,9 +208,15 @@ final class Whisper {
     /// Must run on `queue`.
     private func run(samples: [Float], language requested: String, candidates: [String] = ["en"],
                      prompt: String?) -> (String, String) {
+        // Over 30 s Whisper works in 30-second windows. Without timestamps it jumps to the next window when it
+        // stops writing, and whatever you said in the rest of that window is lost (a 92 s test lost two sentence
+        // starts). With timestamps it carries on from the last word it wrote.
+        let long = samples.count > 28 * 16_000
         let (segments, used) = runSegments(samples: samples, language: requested, candidates: candidates,
-                                           prompt: prompt, timestamps: false)
-        return (Self.withoutEchoedPrompt(segments.map(\.text).joined(), prompt: prompt), used)
+                                           prompt: prompt, timestamps: long)
+        let text = long ? segments.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+                        : segments.map(\.text).joined()
+        return (Self.withoutEchoedPrompt(text, prompt: prompt), used)
     }
 
     /// In a pause, Whisper sometimes writes out its hint (your word list) as if you had said it:
