@@ -288,6 +288,7 @@ final class Prefs: ObservableObject {
     /// Replaces known wrong spellings ("Clàudia" -> "Claude"), whole words only, any case.
     func applyFixes(_ text: String, _ mode: FixMode = .all, entries: [WordEntry]? = nil) -> String {
         var out = text
+        if case .alwaysOnly = mode {} else { out = Self.fixCodes(out, entries: entries ?? words) }
         for entry in entries ?? words where !entry.word.isEmpty {
             for variant in entry.variants {
                 let pattern = #"(?i)(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: variant) + #"(?![\p{L}\p{N}])"#
@@ -309,6 +310,45 @@ final class Prefs: ObservableObject {
                 }
                 result += ns.substring(from: last)
                 out = result
+            }
+        }
+        return out
+    }
+
+    /// Codes in your words like "119A" or "20AL": Whisper writes "one nineteen A" as "1.19a", "1.19 A" or
+    /// "119 a". Those become the code, except after "problem" ("problem 1.19a" is a real problem number).
+    static func fixCodes(_ text: String, entries: [WordEntry]) -> String {
+        let codes = Set(entries.flatMap { entry in
+            entry.word.split(separator: " ").map(String.init).filter { $0.range(of: #"^\d+[A-Za-z]+$"#, options: .regularExpression) != nil }
+        })
+        var out = text
+        // With "PHYS" in the hint, Whisper sometimes writes "physics" as "PHYSICS": a longer word in capitals that
+        // starts with one of your words in capitals gets normal capitals back.
+        let caps = Set(entries.flatMap { $0.word.split(separator: " ").map(String.init) }
+            .filter { $0.count >= 3 && $0.allSatisfy { $0.isUppercase } })
+        for word in caps {
+            guard let regex = try? NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: word) + #"\p{Lu}+(?![\p{L}\p{N}])"#) else { continue }
+            for m in regex.matches(in: out, range: NSRange(out.startIndex..., in: out)).reversed() {
+                guard let r = Range(m.range, in: out) else { continue }
+                out.replaceSubrange(r, with: out[r].prefix(1) + out[r].dropFirst().lowercased())
+            }
+        }
+        for code in codes {
+            guard let split = code.firstIndex(where: \.isLetter) else { continue }
+            let digits = code[..<split].map { String($0) }, letters = String(code[split...])
+            guard digits.count >= 2 else { continue }
+            let before = #"(?<!problem |problema |Problem |Problema |exercise |exercici |ex\. |p\. )(?<![\p{L}\p{N}.])"#
+            let after = #"(?![\p{L}\p{N}])"#
+            // "1.19a", "1.19 A": a dot inside the number, so any case ("1.19a" is never Catalan).
+            let dotted = (1..<digits.count).map { k in
+                digits[..<k].joined() + #"\."# + digits[k...].joined()
+            }.joined(separator: "|")
+            let loose = before + "(?:" + dotted + #")[\s.-]?(?i:"# + NSRegularExpression.escapedPattern(for: letters) + ")" + after
+            // "119 A", "20 AL": only with the capitals as in the code ("del 20 al 30" stays).
+            let spaced = before + digits.joined() + #"[\s-]"# + NSRegularExpression.escapedPattern(for: letters) + after
+            for pattern in [loose, spaced] {
+                guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+                out = regex.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: code)
             }
         }
         return out
