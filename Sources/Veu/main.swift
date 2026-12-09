@@ -67,7 +67,7 @@ if let question = arg(after: "--ask") {
 if let id = arg(after: "--approve").flatMap(Int.init), let address = arg(after: "--assistant"),
    let assistant = Assistant(name: "test", address: address) {
     runTest { done in
-        assistant.approve(id, yes: arg(after: String(id)) == "yes") { reply in print("reply: \(reply ?? "(nothing: couldn't send)")"); done() }
+        assistant.approve(id, answer: Approval.Answer(rawValue: arg(after: String(id)) ?? "") ?? .no) { reply in print("reply: \(reply ?? "(nothing: couldn't send)")"); done() }
     }
 }
 
@@ -308,6 +308,11 @@ if let out = arg(after: "--render-notch") {
                                  detail: "Per a: assessors de física\nAssumpte: PHYS 119A i upper-division\n\nHola,\nVolia confirmar si PHYS 119A compta com a upper-division per al major.\nGràcies,\nEloi",
                                  why: "No estic segur que vulguis l'adreça dels assessors i no la del professor.")
                 if args.contains("--decided") { a.outcome = "✏️ Esborrany desat a Gmail." }
+                if args.contains("--always") {
+                    a.canAlways = true; a.alwaysLabel = "Sí, i no tornis a preguntar pels esborranys"
+                    a.after = "Si te'n penedeixes, digues «desfés l'últim canvi»."
+                    a.why = "Et pregunto perquè és el primer correu que escric per als assessors."
+                }
                 model.turns = [AskTurn(question: "Prepara un esborrany als assessors de física", answer: "He preparat l'esborrany. Necessito el teu sí abans de desar-lo.",
                                        online: true, assistant: "Hermes", approvals: [a])]
                 model.answerSource = AskVeu.source(model.turns[0])
@@ -726,7 +731,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Paster.paste(text, smartSpace: false) }
         }
         indicator.model.onSend = { [weak self] in self?.sendWritten() }
-        indicator.model.onApprove = { [weak self] turn, id, yes in self?.approve(turn: turn, id: id, yes: yes) }
+        indicator.model.onApprove = { [weak self] turn, id, answer in self?.approve(turn: turn, id: id, answer: answer) }
         indicator.model.onType = { [weak self] in self?.indicator.startTyping() }
         AskVeu.onContinue = { [weak self] past in
             guard let self, self.session == .idle, !past.turns.isEmpty else { return }
@@ -1419,7 +1424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Your yes or no to something your assistant asked about (the first answer wins: Telegram may have been first).
-    private func approve(turn: UUID, id: Int, yes: Bool) {
+    private func approve(turn: UUID, id: Int, answer: Approval.Answer) {
         guard let assistant = prefs.assistant else { return }
         func update(_ change: (inout Approval) -> Void) {
             guard let t = conversation.turns.firstIndex(where: { $0.id == turn }),
@@ -1428,14 +1433,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if indicator.isShowingAnswer { indicator.model.turns = conversation.turns }
         }
         update { $0.sending = true }
-        assistant.approve(id, yes: yes) { [weak self] reply in
+        assistant.approve(id, answer: answer) { [weak self] reply in
             guard let self else { return }
             update { $0.sending = nil; $0.outcome = reply }
             if reply == nil {
                 self.indicator.model.answerSource = Lf("%@ didn't answer. Try again.", assistant.name)
-            } else if self.prefs.keepConversations {
-                ConversationStore.shared.save(self.conversation)
+                return
             }
+            if self.prefs.keepConversations { ConversationStore.shared.save(self.conversation) }
+            // "Change it first": the assistant asks what to change; the box is ready for your answer (or hold the keys and say it).
+            if answer == .edit, self.indicator.isShowingAnswer, self.session == .idle { self.indicator.startTyping() }
         }
     }
 
@@ -1625,6 +1632,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard prefs.sounds else { return }
         NSSound(named: NSSound.Name(sound))?.play()
     }
+}
+
+// A test option that wasn't recognised (a typo, a value that isn't a number…) must never start a second Veu: it would run
+// with default settings and give the microphone key back to macOS (Dec 8: that happened during tests).
+if let unknown = args.dropFirst().first(where: { $0.hasPrefix("--") }) {
+    print("Not a Veu test option, or its value is wrong: \(unknown). Nothing started.")
+    exit(2)
 }
 
 let app = NSApplication.shared

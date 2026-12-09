@@ -36,11 +36,22 @@ struct Approval: Codable, Equatable, Identifiable {
     var outcome: String?
     /// True while your yes or no is on its way.
     var sending: Bool?
+    /// How to undo it, if it says.
+    var after: String?
+    /// "Yes, and don't ask again for this kind" is allowed, with this label.
+    var canAlways: Bool?
+    var alwaysLabel: String?
+
+    /// Your answer. `edit`: change it first (the assistant asks what to change); `always`: yes, and don't ask again for this kind.
+    enum Answer: String { case yes, no, edit, always }
 
     static func list(_ json: Any?) -> [Approval] {
         (json as? [[String: Any]] ?? []).compactMap { a in
             guard let id = (a["id"] as? NSNumber)?.intValue, let what = a["what"] as? String else { return nil }
-            return Approval(id: id, what: what, detail: a["detail"] as? String ?? "", why: a["why"] as? String ?? "")
+            let after = (a["after"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Approval(id: id, what: what, detail: a["detail"] as? String ?? "", why: a["why"] as? String ?? "",
+                            after: after?.isEmpty == false ? after : nil, canAlways: a["can_always"] as? Bool == true ? true : nil,
+                            alwaysLabel: (a["always_label"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         }
     }
 }
@@ -89,7 +100,7 @@ struct Assistant {
         AskTool(
             name: Self.toolName,
             description: "Ask \(name), the user's personal assistant. It may see their calendar, email, plans, menus and the "
-                + "weather, save reminders and notes about what they did, and change or undo changes in their plan. It says so if it can't do something.",
+                + "weather, save reminders and notes about what they did, change or undo changes in their plan, and may search the web. It says so if it can't do something.",
             properties: ["question": ["type": "string",
                                       "description": "The request in the user's own words, with every number and name exactly as they said it (5.12 may be a problem, not a date). Only add what's missing from earlier in this conversation"],
                          "show_as_is": ["type": "boolean",
@@ -136,14 +147,17 @@ struct Assistant {
         }
     }
 
-    /// Your yes or no to something the assistant asked about: `POST <same place>/approve` with `{"id", "yes"}`, answered
-    /// with `{"reply"}`. `done` on the main thread, with the reply to show, or nil if it couldn't be sent.
-    func approve(_ id: Int, yes: Bool, done: @escaping (String?) -> Void) {
+    /// Your answer to something the assistant asked about: `POST <same place>/approve` with `{"id", "answer"}` (and `"yes"`
+    /// for yes and no, which older assistants read), answered with `{"reply"}`. `done` on the main thread, with the reply to
+    /// show, or nil if it couldn't be sent.
+    func approve(_ id: Int, answer: Approval.Answer, done: @escaping (String?) -> Void) {
         var req = URLRequest(url: url.deletingLastPathComponent().appendingPathComponent("approve"))
         req.httpMethod = "POST"
         req.timeoutInterval = 60  // a yes runs the change, which can take a while
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["id": id, "yes": yes])
+        var body: [String: Any] = ["id": id, "answer": answer.rawValue]
+        if answer == .yes || answer == .no { body["yes"] = answer == .yes }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         DispatchQueue.global(qos: .userInitiated).async {
             if let key = OnlineAI.keychain(Self.keyService) { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
             let session = URLSession(configuration: .ephemeral)

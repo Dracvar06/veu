@@ -321,7 +321,7 @@ final class IndicatorModel: ObservableObject {
     var onAddWord: () -> Void = {}
     var onReplace: () -> Void = {}
     /// Your yes (true) or no to something your assistant asked about: the turn, then the approval's id.
-    var onApprove: (UUID, Int, Bool) -> Void = { _, _, _ in }
+    var onApprove: (UUID, Int, Approval.Answer) -> Void = { _, _, _ in }
     /// What Whisper has heard so far (rough; the final text is written when you stop).
     @Published var live = ""
     /// Lectures keep the notch small; hovering shows Pause and Stop.
@@ -386,7 +386,8 @@ final class IndicatorModel: ObservableObject {
             total += height(t.question, width: chatWidth - 64) + 10 + 8 + height(t.answer, width: chatWidth - 6) + 12
             for a in t.approvals ?? [] {
                 total += height(a.what, width: chatWidth - 26) + min(6 * 15, height(a.detail, width: chatWidth - 26))
-                    + (a.why.isEmpty ? 0 : 16) + (a.outcome.map { height($0, width: chatWidth - 26) } ?? 26) + 40
+                    + (a.why.isEmpty ? 0 : height(a.why, width: chatWidth - 26)) + (a.after == nil ? 0 : 16)
+                    + (a.outcome.map { height($0, width: chatWidth - 26) } ?? (26 + (a.canAlways == true ? 22 : 0))) + 40
             }
         }
         if let pending { total += height(pending, width: chatWidth - 64) + 10 + 12 }
@@ -586,14 +587,23 @@ struct IndicatorView: View {
                 }
             }
             if !a.why.isEmpty { Text(a.why).font(.system(size: 10.5, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.5)) }
+            if let after = a.after { Text(after).font(.system(size: 10.5, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.4)) }
             if let outcome = a.outcome {
                 Text(outcome).foregroundStyle(.white.opacity(0.9)).textSelection(.enabled)
             } else if a.sending == true {
                 HStack(spacing: 6) { ProgressView().controlSize(.small); Text(L("Sending…")).foregroundStyle(.white.opacity(0.6)) }.frame(height: 26)
             } else {
                 HStack(spacing: 8) {
-                    CopyButton(title: L("Accept"), symbol: "checkmark") { model.onApprove(turn, a.id, true) }
-                    CopyButton(title: L("Deny"), symbol: "xmark", tint: .white.opacity(0.16)) { model.onApprove(turn, a.id, false) }
+                    CopyButton(title: L("Accept"), symbol: "checkmark") { model.onApprove(turn, a.id, .yes) }
+                    CopyButton(title: L("Change"), symbol: "pencil", tint: .white.opacity(0.16)) { model.onApprove(turn, a.id, .edit) }
+                    CopyButton(title: L("Deny"), symbol: "xmark", tint: .white.opacity(0.16)) { model.onApprove(turn, a.id, .no) }
+                }
+                if a.canAlways == true {
+                    Button { model.onApprove(turn, a.id, .always) } label: {
+                        Label(a.alwaysLabel ?? L("Yes, and don't ask again"), systemImage: "checkmark.circle")
+                            .multilineTextAlignment(.leading)
+                    }
+                    .buttonStyle(.plain).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(Brand.gold)
                 }
             }
         }

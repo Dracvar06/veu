@@ -127,7 +127,7 @@ enum Ollama {
     static func askMessages(_ question: String, selection: String?, earlier: [AskTurn] = [], canSee: Bool = false, assistant: String? = nil, acts: Bool = false) -> [[String: String]] {
         let now = Date().formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute().locale(Locale(identifier: "en_GB")))
         let system = """
-            You are Veu, a helpful assistant on the user's Mac. It is now \(now). You can't browse the web, and you have no \
+            You are Veu, a helpful assistant on the user's Mac. It is now \(now). You can't browse the web\(assistant == nil ? "" : " yourself"), and you have no \
             access to the user's apps, \(assistant == nil ? "calendar, " : "")messages or files. Answer in the language the user \
             speaks (Catalan, Spanish or English) unless they ask for another one. Be short: a few \
             sentences unless they ask for more. Plain text only: no Markdown, no tables, no headings. \
@@ -175,7 +175,9 @@ enum Ollama {
             let question = turn.selection.map { asked(turn.question, about: $0) } ?? turn.question
             room -= question.count + turn.answer.count
             guard room >= 0 else { break }
-            let answer = (turn.change == true ? changeMark + "\n" : "") + turn.answer
+            // What the assistant said after your Accept, Change or Deny is part of the conversation too ("Què hi canvio?").
+            let outcomes = (turn.approvals ?? []).compactMap(\.outcome).map { "\n\n" + $0 }.joined()
+            let answer = (turn.change == true ? changeMark + "\n" : "") + turn.answer + outcomes
             past = [["role": "user", "content": question], ["role": "assistant", "content": answer]] + past
         }
         return [["role": "system", "content": system]] + past + [["role": "user", "content": user]]
@@ -187,7 +189,9 @@ enum Ollama {
         user's own life: what they have to do, when something is, classes, exams, email, whether someone wrote back, \
         menus, the weather, reminders, noting down what they did or didn't do, and moving or undoing things in their plan. Never guess those things, and never say \
         something is saved, noted or changed unless \(name) said so. Then reply in your own words, with the facts \(name) gave. \
-        Don't use it for general knowledge, for explaining things, or for changing selected text.
+        Also ask it when the user wants something searched or looked up on the internet, or needs current facts you can't \
+        know (opening hours, news, prices, results, anything recent): it may be able to search the web, and says so if it can't. \
+        Don't use it for general knowledge you already have, for explaining things, or for changing selected text.
 
         """ }
 
