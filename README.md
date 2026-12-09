@@ -116,6 +116,16 @@ Authorization: Bearer <key>
 
 If the reply has a line with ✏️ (a list of what it changed), Veu shows the reply exactly as it is. It waits up to 90 seconds.
 
+Optionally, your assistant can ask for your yes before doing something. Add a list to the reply, and Veu shows each one under the answer with *Accept* and *Deny*:
+
+```
+200  {"reply": "…", "approvals": [{"id": 7, "what": "one line", "detail": "the exact change or draft", "why": "why it asks"}]}
+
+POST <address without its last part>/approve
+{"id": 7, "yes": true}
+200  {"reply": "what happened"}
+```
+
 Test runs (`Veu --ask`) add `"test": true`, so your assistant can avoid saving anything. `http://` works only inside private networks (home or Tailscale); anywhere else use `https://`. On a home network, plain `http://` isn't encrypted, so Tailscale or `https://` is better.
 
 ## Optional: record with your phone

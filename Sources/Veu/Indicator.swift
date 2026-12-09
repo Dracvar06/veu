@@ -320,6 +320,8 @@ final class IndicatorModel: ObservableObject {
     var onDismiss: () -> Void = {}
     var onAddWord: () -> Void = {}
     var onReplace: () -> Void = {}
+    /// Your yes (true) or no to something your assistant asked about: the turn, then the approval's id.
+    var onApprove: (UUID, Int, Bool) -> Void = { _, _, _ in }
     /// What Whisper has heard so far (rough; the final text is written when you stop).
     @Published var live = ""
     /// Lectures keep the notch small; hovering shows Pause and Stop.
@@ -382,6 +384,10 @@ final class IndicatorModel: ObservableObject {
         var total: CGFloat = 12
         for t in turns {
             total += height(t.question, width: chatWidth - 64) + 10 + 8 + height(t.answer, width: chatWidth - 6) + 12
+            for a in t.approvals ?? [] {
+                total += height(a.what, width: chatWidth - 26) + min(6 * 15, height(a.detail, width: chatWidth - 26))
+                    + (a.why.isEmpty ? 0 : 16) + (a.outcome.map { height($0, width: chatWidth - 26) } ?? 26) + 40
+            }
         }
         if let pending { total += height(pending, width: chatWidth - 64) + 10 + 12 }
         chatHeight = min(Self.chatMaxHeight, total)
@@ -445,6 +451,8 @@ enum Brand {
 struct IndicatorView: View {
     @ObservedObject var model: IndicatorModel
     @FocusState private var inputFocused: Bool
+    /// Approvals whose whole draft is shown.
+    @State private var expanded: Set<String> = []
 
     private var showsInput: Bool {
         if case .answer = model.state { return true }
@@ -543,6 +551,7 @@ struct IndicatorView: View {
                                 .foregroundStyle(.white.opacity(0.92))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                            ForEach(turn.approvals ?? []) { approval($0, in: turn.id) }
                         }
                         .id(turn.id)
                     }
@@ -555,6 +564,42 @@ struct IndicatorView: View {
             .onChange(of: model.turns.last?.id) { _, id in withAnimation { scroll.scrollTo(id, anchor: .top) } }
             .onChange(of: model.pending) { _, p in if p != nil { withAnimation { scroll.scrollTo("pending", anchor: .bottom) } } }
         }
+    }
+
+    /// Something your assistant waits for your yes to: what, the exact change, why it asks, and the two buttons.
+    private func approval(_ a: Approval, in turn: UUID) -> some View {
+        let key = "\(turn)-\(a.id)", long = a.detail.count > 300 || a.detail.filter({ $0 == "\n" }).count > 5
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(a.what).fontWeight(.semibold).foregroundStyle(.white.opacity(0.95))
+            if !a.detail.isEmpty {
+                Text(a.detail)
+                    .font(.system(size: 11.5, weight: .regular, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .lineLimit(expanded.contains(key) ? nil : 6)
+                    .textSelection(.enabled)
+                if long {
+                    Button(expanded.contains(key) ? L("Show less") : L("Show all")) {
+                        if expanded.contains(key) { expanded.remove(key) } else { expanded.insert(key) }
+                        model.measureChat()
+                    }
+                    .buttonStyle(.plain).font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(Brand.gold)
+                }
+            }
+            if !a.why.isEmpty { Text(a.why).font(.system(size: 10.5, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.5)) }
+            if let outcome = a.outcome {
+                Text(outcome).foregroundStyle(.white.opacity(0.9)).textSelection(.enabled)
+            } else if a.sending == true {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text(L("Sending…")).foregroundStyle(.white.opacity(0.6)) }.frame(height: 26)
+            } else {
+                HStack(spacing: 8) {
+                    CopyButton(title: L("Accept"), symbol: "checkmark") { model.onApprove(turn, a.id, true) }
+                    CopyButton(title: L("Deny"), symbol: "xmark", tint: .white.opacity(0.16)) { model.onApprove(turn, a.id, false) }
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.08)))
     }
 
     private func question(_ text: String) -> some View {
@@ -820,6 +865,7 @@ struct IndicatorView: View {
 struct CopyButton: View {
     var title = L("Copy")
     var symbol = "doc.on.doc"
+    var tint = Brand.red
     let action: () -> Void
     @State private var hover = false
 
@@ -829,7 +875,7 @@ struct CopyButton: View {
                 .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 11).frame(height: 26)
-                .background(Capsule().fill(Brand.red).brightness(hover ? 0.1 : 0))
+                .background(Capsule().fill(tint).brightness(hover ? 0.1 : 0))
         }
         .buttonStyle(.plain)
         .fixedSize()

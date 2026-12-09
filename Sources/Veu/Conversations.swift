@@ -17,6 +17,8 @@ struct AskTurn: Codable, Identifiable, Equatable {
     var sawScreen: Bool?
     /// The name of your own assistant, if it was asked for this.
     var assistant: String?
+    /// What the assistant asked your yes for, and what you answered.
+    var approvals: [Approval]?
 }
 
 /// A question and its follow-ups.

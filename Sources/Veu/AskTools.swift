@@ -23,6 +23,36 @@ struct AskTool {
     }
 }
 
+/// Something your assistant wants to do but asks you first (a change to your plan, a draft…). You answer in the card.
+struct Approval: Codable, Equatable, Identifiable {
+    var id: Int
+    /// One line: what it would do.
+    var what: String
+    /// The exact draft or change.
+    var detail: String
+    /// Why it's asking instead of just doing it.
+    var why: String
+    /// The assistant's reply once you said yes or no.
+    var outcome: String?
+    /// True while your yes or no is on its way.
+    var sending: Bool?
+
+    static func list(_ json: Any?) -> [Approval] {
+        (json as? [[String: Any]] ?? []).compactMap { a in
+            guard let id = (a["id"] as? NSNumber)?.intValue, let what = a["what"] as? String else { return nil }
+            return Approval(id: id, what: what, detail: a["detail"] as? String ?? "", why: a["why"] as? String ?? "")
+        }
+    }
+}
+
+/// Collects the approvals an answer created (written from the network thread, read on main).
+final class ApprovalBox {
+    private let lock = NSLock()
+    private var items: [Approval] = []
+    func add(_ new: [Approval]) { lock.lock(); items += new.filter { n in !items.contains { $0.id == n.id } }; lock.unlock() }
+    var all: [Approval] { lock.lock(); defer { lock.unlock() }; return items }
+}
+
 /// Your own assistant, on a machine of yours, which knows things Veu doesn't (your calendar, your plans). Optional, and
 /// off unless you turn it on and give its address. Veu only passes it a question: `POST <address>` with
 /// `{"text", "said"}` and the key from the Keychain as a Bearer token, answered with `{"reply"}`.
@@ -55,7 +85,7 @@ struct Assistant {
 
     /// `said`: your own words, for when the assistant writes something down. `alone`: they make sense without anything else
     /// (no selected text, and any earlier messages were the assistant's, which remembers them).
-    func tool(said: String, alone: Bool) -> AskTool {
+    func tool(said: String, alone: Bool, approvals: ApprovalBox? = nil) -> AskTool {
         AskTool(
             name: Self.toolName,
             description: "Ask \(name), the user's personal assistant. It may see their calendar, email, plans, menus and the "
@@ -63,7 +93,7 @@ struct Assistant {
             properties: ["question": ["type": "string",
                                       "description": "The request in the user's own words, with every number and name exactly as they said it (5.12 may be a problem, not a date). Only add what's missing from earlier in this conversation"],
                          "show_as_is": ["type": "boolean",
-                                        "description": "true (usual) if \(name)'s answer is all the user needs; it's faster. false if you must do something with it: write a message, compare, calculate, translate"]],
+                                        "description": "true (almost always): the user sees \(name)'s answer as it is. false only if the user asked you to do something more with it: write a message from it, translate it, compare or calculate. Rewording, shortening or a different language of the answer are not reasons"]],
             required: ["question", "show_as_is"]
         ) { args, done in
             // Your words as they are, when nothing has to be added or left out: the model once turned "5.12" into a date.
@@ -86,8 +116,12 @@ struct Assistant {
                 let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
                 Log.write("ai ask assistant in \(Int(Date().timeIntervalSince(start) * 1000)) ms, http=\(code)\(error.map { ", error \(($0 as NSError).code)" } ?? "")")
                 if code == 200, let reply = json?["reply"] as? String {
-                    // A line with ✏️ is the assistant's list of what it changed: you always see that whole.
-                    return done(args["show_as_is"] as? Bool == true || reply.contains("✏️") ? .answer(reply) : .forModel("\(name) answered:\n\(reply)"))
+                    let waiting = Approval.list(json?["approvals"])
+                    approvals?.add(waiting)
+                    // A line with ✏️ is the assistant's list of what it changed: you always see that whole. So is a reply that
+                    // waits for your yes (the card shows the buttons under it).
+                    if args["show_as_is"] as? Bool == true || reply.contains("✏️") || !waiting.isEmpty { return done(.answer(reply)) }
+                    return done(.forModel("\(name) answered:\n\(reply)"))
                 }
                 let guess = "Tell the user so, and don't guess the answer."
                 if (error as? URLError)?.code == .timedOut {
@@ -97,6 +131,29 @@ struct Assistant {
                 } else {
                     done(.forModel("\(name) can't be reached right now: its machine, or the connection to it, may be off. \(guess)"))
                 }
+            }.resume()
+            session.finishTasksAndInvalidate()
+        }
+    }
+
+    /// Your yes or no to something the assistant asked about: `POST <same place>/approve` with `{"id", "yes"}`, answered
+    /// with `{"reply"}`. `done` on the main thread, with the reply to show, or nil if it couldn't be sent.
+    func approve(_ id: Int, yes: Bool, done: @escaping (String?) -> Void) {
+        var req = URLRequest(url: url.deletingLastPathComponent().appendingPathComponent("approve"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 60  // a yes runs the change, which can take a while
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["id": id, "yes": yes])
+        DispatchQueue.global(qos: .userInitiated).async {
+            if let key = OnlineAI.keychain(Self.keyService) { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+            let session = URLSession(configuration: .ephemeral)
+            let start = Date()
+            session.dataTask(with: req) { data, response, error in
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+                Log.write("ai assistant approve in \(Int(Date().timeIntervalSince(start) * 1000)) ms, http=\(code)\(error.map { ", error \(($0 as NSError).code)" } ?? "")")
+                let reply = code == 200 ? (json?["reply"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } : nil
+                DispatchQueue.main.async { done(reply?.isEmpty == false ? reply : nil) }
             }.resume()
             session.finishTasksAndInvalidate()
         }

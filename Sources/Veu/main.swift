@@ -54,11 +54,20 @@ if let question = arg(after: "--ask") {
                 let (text, change) = Ollama.splitChange(answer ?? "(no answer)")
                 print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(!source.online ? "this Mac: " + model : "online" + (source.sawScreen ? ", LOOKED AT THE SCREEN" : "") + (source.assistant.map { ", ASKED \($0)" } ?? "")) | \(change ? "CHANGES THE TEXT" : "answer") | \(text)")
                 if acts { print("  alarms: " + Alarms.shared.all.map { "\($0.at.formatted(date: .numeric, time: .standard)) \($0.label)" }.joined(separator: " | ") + "  phone: " + PhoneAlarms.testPhone.map { "\($0.alarm.at.formatted(date: .numeric, time: .standard)) \($0.label)" }.joined(separator: " | ")) }
+                for a in source.approvals { print("  WAITS FOR YES #\(a.id): \(a.what) | \(a.why)\n    \(a.detail.replacingOccurrences(of: "\n", with: "\n    "))") }
                 turns.append(AskTurn(question: q, selection: sel, answer: text, online: source.online, change: change, assistant: source.assistant))
                 next()
             }
         }
         next()
+    }
+}
+
+// `Veu --approve ID yes|no --assistant URL`: sends your answer to something your assistant asked about, prints its reply.
+if let id = arg(after: "--approve").flatMap(Int.init), let address = arg(after: "--assistant"),
+   let assistant = Assistant(name: "test", address: address) {
+    runTest { done in
+        assistant.approve(id, yes: arg(after: String(id)) == "yes") { reply in print("reply: \(reply ?? "(nothing: couldn't send)")"); done() }
     }
 }
 
@@ -294,7 +303,15 @@ if let out = arg(after: "--render-notch") {
             model.askKeys = "fn ⌘"
             model.answerSource = AskVeu.source(AskTurn(question: "", answer: "", online: true))
             model.turns = [AskTurn(question: "Quina és la capital de Noruega?", answer: "La capital de Noruega és Oslo.")]
-            if !args.contains("--short") {
+            if args.contains("--approval") {  // something your assistant waits for your yes to (--decided: already answered)
+                var a = Approval(id: 42, what: "Desar un esborrany a Gmail per als assessors de física",
+                                 detail: "Per a: assessors de física\nAssumpte: PHYS 119A i upper-division\n\nHola,\nVolia confirmar si PHYS 119A compta com a upper-division per al major.\nGràcies,\nEloi",
+                                 why: "No estic segur que vulguis l'adreça dels assessors i no la del professor.")
+                if args.contains("--decided") { a.outcome = "✏️ Esborrany desat a Gmail." }
+                model.turns = [AskTurn(question: "Prepara un esborrany als assessors de física", answer: "He preparat l'esborrany. Necessito el teu sí abans de desar-lo.",
+                                       online: true, assistant: "Hermes", approvals: [a])]
+                model.answerSource = AskVeu.source(model.turns[0])
+            } else if !args.contains("--short") {
                 model.turns.append(AskTurn(question: "I quina diferència hi ha entre un condensador i una resistència?", answer: "Un condensador emmagatzema càrrega elèctrica entre dues plaques separades per un aïllant. Una resistència, en canvi, s'oposa al pas del corrent i converteix l'energia elèctrica en calor (llei d'Ohm: V = IR)."))
             }
         }
@@ -709,6 +726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Paster.paste(text, smartSpace: false) }
         }
         indicator.model.onSend = { [weak self] in self?.sendWritten() }
+        indicator.model.onApprove = { [weak self] turn, id, yes in self?.approve(turn: turn, id: id, yes: yes) }
         indicator.model.onType = { [weak self] in self?.indicator.startTyping() }
         AskVeu.onContinue = { [weak self] past in
             guard let self, self.session == .idle, !past.turns.isEmpty else { return }
@@ -1384,7 +1402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let change = selected != nil && (reply.change || Ollama.translationTarget(in: question) != nil)
             self.conversation.turns.append(AskTurn(question: question, selection: isNew ? selected : nil,
                                                    answer: reply.text, online: source.online, change: change,
-                                                   sawScreen: source.sawScreen, assistant: source.assistant))
+                                                   sawScreen: source.sawScreen, assistant: source.assistant,
+                                                   approvals: source.approvals.isEmpty ? nil : source.approvals))
             if self.prefs.keepConversations { ConversationStore.shared.save(self.conversation) }
             self.askedAboutSelection = selected != nil
             let showCard = {
@@ -1395,6 +1414,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.changeInPlace(selected, to: reply.text, otherwise: showCard)
             } else {
                 showCard()
+            }
+        }
+    }
+
+    /// Your yes or no to something your assistant asked about (the first answer wins: Telegram may have been first).
+    private func approve(turn: UUID, id: Int, yes: Bool) {
+        guard let assistant = prefs.assistant else { return }
+        func update(_ change: (inout Approval) -> Void) {
+            guard let t = conversation.turns.firstIndex(where: { $0.id == turn }),
+                  let a = conversation.turns[t].approvals?.firstIndex(where: { $0.id == id }) else { return }
+            change(&conversation.turns[t].approvals![a])
+            if indicator.isShowingAnswer { indicator.model.turns = conversation.turns }
+        }
+        update { $0.sending = true }
+        assistant.approve(id, yes: yes) { [weak self] reply in
+            guard let self else { return }
+            update { $0.sending = nil; $0.outcome = reply }
+            if reply == nil {
+                self.indicator.model.answerSource = Lf("%@ didn't answer. Try again.", assistant.name)
+            } else if self.prefs.keepConversations {
+                ConversationStore.shared.save(self.conversation)
             }
         }
     }

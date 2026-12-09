@@ -132,6 +132,8 @@ enum AskVeu {
         var online = false, sawScreen = false
         /// The name of your own assistant, if it was asked.
         var assistant: String?
+        /// What your assistant waits for your yes to (shown with buttons under the answer).
+        var approvals: [Approval] = []
         static let mac = Source()
     }
 
@@ -166,12 +168,13 @@ enum AskVeu {
             }
         }
         guard online else { return local() }
-        let tools = [assistant?.tool(said: question, alone: selection == nil && earlier.allSatisfy { $0.assistant != nil })].compactMap { $0 } + (acts ? MacTools.all : [])
+        let box = ApprovalBox()
+        let tools = [assistant?.tool(said: question, alone: selection == nil && earlier.allSatisfy { $0.assistant != nil }, approvals: box)].compactMap { $0 } + (acts ? MacTools.all : [])
         let messages = Ollama.askMessages(question, selection: selection, earlier: earlier, canSee: canSee, assistant: assistant?.name, acts: acts)
         OnlineAI.chat(messages: messages, tools: tools) { reply, used in
             guard let reply else { return local() }
             let helper = used.contains(Assistant.toolName) ? assistant?.name : nil
-            let source = Source(online: true, assistant: helper)
+            let source = Source(online: true, assistant: helper, approvals: box.all)
             guard canSee, reply.uppercased().contains(Ollama.screenMark) else { return done(reply, source) }
             Task {
                 let picture = await ScreenLook.picture()
@@ -182,7 +185,7 @@ enum AskVeu {
                     }
                     OnlineAI.chat(messages: messages, picture: picture, tools: tools) { seen, usedNow in
                         let source = Source(online: true, sawScreen: true,
-                                            assistant: usedNow.contains(Assistant.toolName) ? assistant?.name : helper)
+                                            assistant: usedNow.contains(Assistant.toolName) ? assistant?.name : helper, approvals: box.all)
                         // (It can't ask twice.)
                         let text = seen?.replacingOccurrences(of: Ollama.screenMark, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
                         done(text?.isEmpty == false ? text : nil, source)
