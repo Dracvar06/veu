@@ -341,7 +341,9 @@ final class IndicatorModel: ObservableObject {
     @Published var answerSource = ""
     /// The open Ask Veu conversation, and the question being answered right now.
     @Published var turns: [AskTurn] = [] { didSet { measureChat() } }
-    @Published var pending: String? { didSet { measureChat() } }
+    @Published var pending: String? { didSet { measureChat(); if pending == nil { waitNote = nil } } }
+    /// Under the question while it waits, when the answer takes long (a model on this Mac loading).
+    @Published var waitNote: String? { didSet { measureChat() } }
     /// Recording or answering a question (the card stays open during a follow-up).
     @Published var asking = false
     /// The keys for a follow-up, shown on the card.
@@ -384,13 +386,14 @@ final class IndicatorModel: ObservableObject {
         var total: CGFloat = 12
         for t in turns {
             total += height(t.question, width: chatWidth - 64) + 10 + 8 + height(t.answer, width: chatWidth - 6) + 12
+            if let w = t.warning { total += height(w, width: chatWidth - 6) + 8 }
             for a in t.approvals ?? [] {
                 total += height(a.what, width: chatWidth - 26) + min(6 * 15, height(a.detail, width: chatWidth - 26))
                     + (a.why.isEmpty ? 0 : height(a.why, width: chatWidth - 26)) + (a.after == nil ? 0 : 16)
                     + (a.outcome.map { height($0, width: chatWidth - 26) } ?? (26 + (a.canAlways == true ? 22 : 0))) + 40
             }
         }
-        if let pending { total += height(pending, width: chatWidth - 64) + 10 + 12 }
+        if let pending { total += height(pending, width: chatWidth - 64) + 10 + 12 + (waitNote == nil ? 0 : 20) }
         chatHeight = min(Self.chatMaxHeight, total)
     }
 
@@ -548,6 +551,10 @@ struct IndicatorView: View {
                     ForEach(model.turns) { turn in
                         VStack(alignment: .leading, spacing: 8) {
                             question(turn.question)
+                            if let warning = turn.warning {
+                                Text(warning).font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(Brand.gold).frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             Text(turn.answer)
                                 .foregroundStyle(.white.opacity(0.92))
                                 .textSelection(.enabled)
@@ -556,7 +563,14 @@ struct IndicatorView: View {
                         }
                         .id(turn.id)
                     }
-                    if let pending = model.pending { question(pending).id("pending") }
+                    if let pending = model.pending {
+                        VStack(alignment: .leading, spacing: 6) {
+                            question(pending)
+                            if let note = model.waitNote {
+                                Text(note).font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(.white.opacity(0.5))
+                            }
+                        }.id("pending")
+                    }
                 }
                 .font(.system(size: 12.5, weight: .medium, design: .rounded))
                 .padding(.vertical, 6)

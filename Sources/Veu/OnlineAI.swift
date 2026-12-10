@@ -42,17 +42,32 @@ enum OnlineAI {
         }
     }
 
+    /// Why GLM didn't answer, said on the answer that a model on this Mac gave instead.
+    enum Failure: Equatable {
+        case noKey, offline, timeout, server(Int), empty
+
+        var text: String {
+            switch self {
+            case .noKey: return L("no key")
+            case .offline: return L("no internet")
+            case .timeout: return L("it took too long")
+            case .server(let code): return Lf("Hetzner error %d", code)
+            case .empty: return L("empty answer")
+            }
+        }
+    }
+
     /// How many times the model may look things up before it has to answer.
     private static let toolRounds = 4
 
-    /// nil = no key, no internet, or an error: the caller answers with a model on this Mac instead.
+    /// nil = no key, no internet, or an error (and why): the caller answers with a model on this Mac instead.
     /// `done` also gets the names of the tools the model used, and is called on the main thread.
     static func chat(messages: [[String: String]], picture: Data? = nil, tools: [AskTool] = [],
-                     done: @escaping (String?, Set<String>) -> Void) {
+                     done: @escaping (String?, Set<String>, Failure?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             guard let key = key() else {
                 Log.write("ai ask online: no key")
-                return DispatchQueue.main.async { done(nil, []) }
+                return DispatchQueue.main.async { done(nil, [], .noKey) }
             }
             var sent: [[String: Any]] = messages
             if let picture, let last = messages.last?["content"] {  // the picture goes with the question
@@ -64,12 +79,12 @@ enum OnlineAI {
             var used: Set<String> = []
             var several = false  // looked up more than one thing: the model has to put them together
             func ask(_ round: Int) {
-                send(sent, key: key, tools: round < toolRounds ? tools : [], pictureKB: picture.map { $0.count / 1024 }) { message in
-                    guard let message else { return DispatchQueue.main.async { done(nil, used) } }
+                send(sent, key: key, tools: round < toolRounds ? tools : [], pictureKB: picture.map { $0.count / 1024 }) { message, failure in
+                    guard let message else { return DispatchQueue.main.async { done(nil, used, failure ?? .empty) } }
                     let calls = round < toolRounds ? message["tool_calls"] as? [[String: Any]] ?? [] : []
                     guard !calls.isEmpty else {
                         let text = Ollama.tidyReply(message["content"] as? String ?? "")
-                        return DispatchQueue.main.async { done(text.isEmpty ? nil : text, used) }
+                        return DispatchQueue.main.async { done(text.isEmpty ? nil : text, used, text.isEmpty ? .empty : nil) }
                     }
                     sent.append(["role": "assistant", "content": message["content"] as? String ?? "", "tool_calls": calls])
                     if calls.count > 1 || round > 0 { several = true }
@@ -84,7 +99,7 @@ enum OnlineAI {
                 let finish = { (result: AskTool.Result) in
                     switch result {
                     case .answer(let text) where !several:
-                        DispatchQueue.main.async { done(Ollama.tidyReply(text.replacingOccurrences(of: "**", with: "")), used) }
+                        DispatchQueue.main.async { done(Ollama.tidyReply(text.replacingOccurrences(of: "**", with: "")), used, nil) }
                     case .answer(let text), .forModel(let text):
                         sent.append(["role": "tool", "tool_call_id": call["id"] as? String ?? "", "content": text])
                         run(calls.dropFirst(), then: next)
@@ -98,9 +113,13 @@ enum OnlineAI {
         }
     }
 
-    /// One request. `done` gets the model's message, or nil; off the main thread.
+    /// Makes GLM fail on purpose, for testing the fallback (`--glm-fails offline|timeout|500`).
+    static var testFailure: Failure?
+
+    /// One request. `done` gets the model's message, or nil and why; off the main thread.
     private static func send(_ messages: [[String: Any]], key: String, tools: [AskTool], pictureKB: Int?,
-                             done: @escaping ([String: Any]?) -> Void) {
+                             done: @escaping ([String: Any]?, Failure?) -> Void) {
+        if let testFailure { return done(nil, testFailure) }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 25
@@ -111,12 +130,21 @@ enum OnlineAI {
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let start = Date()
         let session = URLSession(configuration: .ephemeral)  // no cache or cookies on disk
-        session.dataTask(with: req) { data, response, _ in
+        session.dataTask(with: req) { data, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
             let message = code == 200 ? (json?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any] : nil
             Log.write("ai ask online\(pictureKB.map { " with a picture of \($0) KB" } ?? "") in \(Int(Date().timeIntervalSince(start) * 1000)) ms, http=\(code), ok=\(message != nil)")
-            done(message)
+            var failure: Failure?
+            if message == nil {
+                switch (error as? URLError)?.code {
+                case .timedOut?: failure = .timeout
+                case .notConnectedToInternet?, .networkConnectionLost?, .cannotFindHost?, .cannotConnectToHost?, .dnsLookupFailed?,
+                     .dataNotAllowed?, .internationalRoamingOff?: failure = .offline
+                default: failure = code == 0 ? .offline : code == 200 ? .empty : .server(code)
+                }
+            }
+            done(message, failure)
         }.resume()
         session.finishTasksAndInvalidate()
     }
@@ -134,6 +162,8 @@ enum AskVeu {
         var assistant: String?
         /// What your assistant waits for your yes to (shown with buttons under the answer).
         var approvals: [Approval] = []
+        /// Online was chosen but GLM didn't answer: the warning shown on the answer from this Mac.
+        var warning: String?
         static let mac = Source()
     }
 
@@ -152,27 +182,49 @@ enum AskVeu {
 
     /// `model` is the one on this Mac; with `online` it's only used if GLM can't answer.
     /// `small` answers if `model` fails at once (it isn't installed).
+    /// `server`: a model server on this Mac that answers first when GLM fails (Eloi: Qwen4 in llama.cpp); `wait` gets a note while it loads.
     /// `canSee`: GLM may ask for a picture of the screen. `assistant`: your own one, if GLM may ask it. `acts`: GLM may set alarms and open apps. `done` on the main thread; nil if nothing could answer.
     static func answer(_ question: String, selection: String?, earlier: [AskTurn] = [], online: Bool, canSee: Bool = false, assistant: Assistant? = nil,
-                       acts: Bool = false, model: String, small: String, done: @escaping (String?, Source) -> Void) {
-        func local() {
-            guard !model.isEmpty else { return done(nil, .mac) }
+                       acts: Bool = false, model: String, small: String, server: LocalServer? = nil, wait: @escaping (String) -> Void = { _ in },
+                       done: @escaping (String?, Source) -> Void) {
+        func local(_ failure: OnlineAI.Failure? = nil) {
             let messages = Ollama.askMessages(question, selection: selection, earlier: earlier)
-            let start = Date()
-            Ollama.ask(messages, model: model) { reply in
-                guard reply == nil, !small.isEmpty, small != model, Date().timeIntervalSince(start) < 5 else {
-                    return done(reply, .mac)
+            func source(_ name: String) -> Source {
+                var s = Source.mac
+                s.warning = failure.map { Lf("⚠️ GLM didn't answer (%@), so this is from %@ on your Mac.", $0.text, name) }
+                return s
+            }
+            func ollama() {
+                guard !model.isEmpty else { return done(nil, source("")) }
+                let start = Date()
+                Ollama.ask(messages, model: model) { reply in
+                    guard reply == nil, !small.isEmpty, small != model, Date().timeIntervalSince(start) < 5 else {
+                        return done(reply, source(model))
+                    }
+                    Log.write("ai ask: \(model) not available, using \(small)")
+                    Ollama.ask(messages, model: small) { done($0, source(small)) }
                 }
-                Log.write("ai ask: \(model) not available, using \(small)")
-                Ollama.ask(messages, model: small) { done($0, .mac) }
+            }
+            // The server only when GLM really failed: loading Qwen4 takes ~15 GB of memory.
+            guard let server, failure != nil else { return ollama() }
+            server.isLoaded { loaded in
+                if loaded == false { wait(Lf("Answering with %@ on this Mac (~30 s)…", server.name)) }
+                server.ask(messages) { reply in
+                    guard let reply else {
+                        Log.write("ai ask: the server on this Mac didn't answer, using Ollama")
+                        return ollama()
+                    }
+                    done(reply, source(server.name))
+                }
             }
         }
         guard online else { return local() }
         let box = ApprovalBox()
-        let tools = [assistant?.tool(said: question, alone: selection == nil && earlier.allSatisfy { $0.assistant != nil }, approvals: box)].compactMap { $0 } + (acts ? MacTools.all : [])
-        let messages = Ollama.askMessages(question, selection: selection, earlier: earlier, canSee: canSee, assistant: assistant?.name, acts: acts)
-        OnlineAI.chat(messages: messages, tools: tools) { reply, used in
-            guard let reply else { return local() }
+        let tools = [assistant?.tool(said: question, alone: selection == nil && earlier.allSatisfy { $0.assistant != nil }, earlier: earlier, approvals: box)].compactMap { $0 }
+            + (acts ? MacTools.all : [])
+        let messages = Ollama.askMessages(question, selection: selection, earlier: earlier, canSee: canSee, assistant: assistant?.name, acts: acts, online: true)
+        OnlineAI.chat(messages: messages, tools: tools) { reply, used, failure in
+            guard let reply else { return local(failure ?? .empty) }
             let helper = used.contains(Assistant.toolName) ? assistant?.name : nil
             let source = Source(online: true, assistant: helper, approvals: box.all)
             guard canSee, reply.uppercased().contains(Ollama.screenMark) else { return done(reply, source) }
@@ -183,7 +235,7 @@ enum AskVeu {
                         ScreenLook.requestAccess()
                         return done(L("To look at your screen, allow Veu in System Settings › Privacy & Security › Screen & System Audio Recording, then open Veu again."), source)
                     }
-                    OnlineAI.chat(messages: messages, picture: picture, tools: tools) { seen, usedNow in
+                    OnlineAI.chat(messages: messages, picture: picture, tools: tools) { seen, usedNow, _ in
                         let source = Source(online: true, sawScreen: true,
                                             assistant: usedNow.contains(Assistant.toolName) ? assistant?.name : helper, approvals: box.all)
                         // (It can't ask twice.)

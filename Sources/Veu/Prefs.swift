@@ -115,6 +115,9 @@ final class Prefs: ObservableObject {
     /// Ask Veu (online) may set alarms and open apps on this Mac.
     @Published var askActs: Bool { didSet { d.set(askActs, forKey: "askActs") } }
     var assistant: Assistant? { askAssistant ? Assistant(name: assistantName, address: assistantURL) : nil }
+    /// A model server on this Mac that answers when GLM online can't (LocalServer). No setting in the window: set with
+    /// `defaults write local.veu.app askServer http://127.0.0.1:PORT` and `askServerModel NAME`. Off by default.
+    var askServer: LocalServer? { LocalServer(address: d.string(forKey: "askServer") ?? "", model: d.string(forKey: "askServerModel") ?? "") }
     /// "Make it shorter" changes the selected text at once (off: shows it in the card first).
     @Published var askReplaces: Bool { didSet { d.set(askReplaces, forKey: "askReplaces") } }
     @Published var keepConversations: Bool { didSet { d.set(keepConversations, forKey: "keepConversations") } }

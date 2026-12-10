@@ -336,3 +336,10 @@
 "Show less" = "Mostra'n menys";
 "Change" = "Canvia";
 "Yes, and don't ask again" = "Sí, i no ho tornis a preguntar";
+"no key" = "no hi ha clau";
+"no internet" = "no hi ha internet";
+"it took too long" = "ha trigat massa";
+"Hetzner error %d" = "error de Hetzner %d";
+"empty answer" = "resposta buida";
+"⚠️ GLM didn't answer (%@), so this is from %@ on your Mac." = "⚠️ GLM no ha respost (%@): aquesta resposta és de %@ al teu Mac.";
+"Answering with %@ on this Mac (~30 s)…" = "Responent amb %@ en aquest Mac (~30 s)…";

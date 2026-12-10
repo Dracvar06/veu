@@ -124,10 +124,11 @@ enum Ollama {
 
     /// What Ask Veu sends to the model, on this Mac or online.
     /// `canSee`: the model may ask for a picture of the screen. `assistant`: the name of your own one, if it may ask it.
-    static func askMessages(_ question: String, selection: String?, earlier: [AskTurn] = [], canSee: Bool = false, assistant: String? = nil, acts: Bool = false) -> [[String: String]] {
+    static func askMessages(_ question: String, selection: String?, earlier: [AskTurn] = [], canSee: Bool = false, assistant: String? = nil, acts: Bool = false,
+                            online: Bool = false) -> [[String: String]] {
         let now = Date().formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute().locale(Locale(identifier: "en_GB")))
         let system = """
-            You are Veu, a helpful assistant on the user's Mac. It is now \(now). You can't browse the web\(assistant == nil ? "" : " yourself"), and you have no \
+            You are Veu, a helpful assistant on the user's Mac. It is now \(now).\(online ? " " + onlineIdentity : "") You can't browse the web\(assistant == nil ? "" : " yourself"), and you have no \
             access to the user's apps, \(assistant == nil ? "calendar, " : "")messages or files. Answer in the language the user \
             speaks (Catalan, Spanish or English) unless they ask for another one. Be short: a few \
             sentences unless they ask for more. Plain text only: no Markdown, no tables, no headings. \
@@ -183,12 +184,19 @@ enum Ollama {
         return [["role": "system", "content": system]] + past + [["role": "user", "content": user]]
     }
 
+    /// Said only online: GLM didn't know what it runs on and claimed it was made by Anthropic (Dec 8).
+    private static let onlineIdentity = "You run on GLM-5.3, a model by Z.ai, on Hetzner servers in the EU, inside Veu, an app " +
+        "the user runs on their Mac (they may have built or set it up themselves). You are not Claude and weren't made by Anthropic."
+
     private static func assistantRules(_ name: String) -> String { """
 
         \(name) is the user's personal assistant, and you can ask it with \(Assistant.toolName). Use it for everything about the \
         user's own life: what they have to do, when something is, classes, exams, email, whether someone wrote back, \
         menus, the weather, reminders, noting down what they did or didn't do, and moving or undoing things in their plan. Never guess those things, and never say \
         something is saved, noted or changed unless \(name) said so. Then reply in your own words, with the facts \(name) gave. \
+        It can also do things for them, like saving an email draft in Gmail or a reminder: when they ask for something like that, \
+        ask \(name) with everything it needs from this conversation (the exact text of a draft, who it's for), and never say you \
+        can't before \(name) has answered. \(name) may ask for the user's yes first: then its answer comes with buttons. \
         Also ask it when the user wants something searched or looked up on the internet, or needs current facts you can't \
         know (opening hours, news, prices, results, anything recent): it may be able to search the web, and says so if it can't. \
         Don't use it for general knowledge you already have, for explaining things, or for changing selected text.

@@ -41,6 +41,15 @@ if let question = arg(after: "--ask") {
     let assistant = address.flatMap { Assistant(name: app?.string(forKey: "assistantName") ?? "", address: $0) }
     Assistant.isTest = true
     let acts = args.contains("--acts")  // alarms and apps, without anything really being set or opened
+    // `--glm-fails offline|timeout|500`: GLM "fails" without being asked, to test what answers instead.
+    switch arg(after: "--glm-fails") {
+    case "offline"?: OnlineAI.testFailure = .offline
+    case "timeout"?: OnlineAI.testFailure = .timeout
+    case let code?: OnlineAI.testFailure = .server(Int(code) ?? 500)
+    case nil: break
+    }
+    let server = LocalServer(address: arg(after: "--server") ?? app?.string(forKey: "askServer") ?? "",
+                             model: arg(after: "--server-model") ?? app?.string(forKey: "askServerModel") ?? "")
     Alarms.shared.test = true
     PhoneAlarms.testAddress = arg(after: "--phone")  // "on", or "off" for a phone that doesn't answer
     var questions = [question]
@@ -50,7 +59,9 @@ if let question = arg(after: "--ask") {
         func next() {
             guard turns.count < questions.count else { return done() }
             let q = questions[turns.count], sel = turns.isEmpty ? selected : nil, start = Date()
-            AskVeu.answer(q, selection: sel, earlier: turns, online: online, canSee: screen != nil, assistant: assistant, acts: acts, model: model, small: small) { answer, source in
+            AskVeu.answer(q, selection: sel, earlier: turns, online: online, canSee: screen != nil, assistant: assistant, acts: acts, model: model, small: small,
+                          server: server, wait: { print("  (\(Int(Date().timeIntervalSince(start) * 1000)) ms) WAIT NOTE: \($0)") }) { answer, source in
+                if let w = source.warning { print("  WARNING: \(w)") }
                 let (text, change) = Ollama.splitChange(answer ?? "(no answer)")
                 print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(!source.online ? "this Mac: " + model : "online" + (source.sawScreen ? ", LOOKED AT THE SCREEN" : "") + (source.assistant.map { ", ASKED \($0)" } ?? "")) | \(change ? "CHANGES THE TEXT" : "answer") | \(text)")
                 if acts { print("  alarms: " + Alarms.shared.all.map { "\($0.at.formatted(date: .numeric, time: .standard)) \($0.label)" }.joined(separator: " | ") + "  phone: " + PhoneAlarms.testPhone.map { "\($0.alarm.at.formatted(date: .numeric, time: .standard)) \($0.label)" }.joined(separator: " | ")) }
@@ -303,6 +314,10 @@ if let out = arg(after: "--render-notch") {
             model.askKeys = "fn ⌘"
             model.answerSource = AskVeu.source(AskTurn(question: "", answer: "", online: true))
             model.turns = [AskTurn(question: "Quina és la capital de Noruega?", answer: "La capital de Noruega és Oslo.")]
+            if args.contains("--warning") {  // GLM failed, a model on this Mac answered
+                model.turns[0].warning = Lf("⚠️ GLM didn't answer (%@), so this is from %@ on your Mac.", L("no internet"), "Qwen4")
+                model.answerSource = AskVeu.source(model.turns[0])
+            }
             if args.contains("--approval") {  // something your assistant waits for your yes to (--decided: already answered)
                 var a = Approval(id: 42, what: "Desar un esborrany a Gmail per als assessors de física",
                                  detail: "Per a: assessors de física\nAssumpte: PHYS 119A i upper-division\n\nHola,\nVolia confirmar si PHYS 119A compta com a upper-division per al major.\nGràcies,\nEloi",
@@ -1389,7 +1404,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AskVeu.answer(question, selection: isNew ? selected : nil, earlier: earlier,
                       online: self.prefs.askOnline, canSee: self.prefs.askSeesScreen,
                       assistant: self.prefs.assistant, acts: self.prefs.askActs,
-                      model: self.askModel, small: self.prefs.aiModel) { answer, source in
+                      model: self.askModel, small: self.prefs.aiModel, server: self.prefs.askServer,
+                      wait: { [weak self] note in if self?.indicator.model.pending == question { self?.indicator.model.waitNote = note } }) { answer, source in
             self.session = .idle
             self.scheduleIdleUnload()
             guard let answer else {
@@ -1408,7 +1424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.conversation.turns.append(AskTurn(question: question, selection: isNew ? selected : nil,
                                                    answer: reply.text, online: source.online, change: change,
                                                    sawScreen: source.sawScreen, assistant: source.assistant,
-                                                   approvals: source.approvals.isEmpty ? nil : source.approvals))
+                                                   approvals: source.approvals.isEmpty ? nil : source.approvals, warning: source.warning))
             if self.prefs.keepConversations { ConversationStore.shared.save(self.conversation) }
             self.askedAboutSelection = selected != nil
             let showCard = {

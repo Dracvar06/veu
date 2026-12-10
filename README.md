@@ -109,22 +109,39 @@ Your assistant needs to answer one kind of request:
 ```
 POST <address>
 Authorization: Bearer <key>
-{"text": "a complete question", "said": "your exact words"}
+{"text": "a complete question", "said": "your exact words",
+ "earlier": [{"user": "…", "veu": "…"}]}
 
 200  {"reply": "plain text"}
 ```
 
+`earlier` (only in a follow-up) is the last few turns of the conversation, so "write that draft" can be understood.
+
 If the reply has a line with ✏️ (a list of what it changed), Veu shows the reply exactly as it is. It waits up to 90 seconds.
 
-Optionally, your assistant can ask for your yes before doing something. Add a list to the reply, and Veu shows each one under the answer with *Accept* and *Deny*:
+Optionally, your assistant can ask for your yes before doing something. Add a list to the reply, and Veu shows each one under the answer with *Accept*, *Change* and *Deny*:
 
 ```
-200  {"reply": "…", "approvals": [{"id": 7, "what": "one line", "detail": "the exact change or draft", "why": "why it asks"}]}
+200  {"reply": "…", "approvals": [{"id": 7, "what": "one line", "detail": "the exact change or draft", "why": "why it asks",
+                                   "after": "how to undo it (optional)", "can_always": false, "always_label": "optional"}]}
 
 POST <address without its last part>/approve
-{"id": 7, "yes": true}
+{"id": 7, "answer": "yes" | "no" | "edit" | "always", "yes": true}
 200  {"reply": "what happened"}
 ```
+
+`edit` means "change it first": show your question, and Veu opens the text box for the answer. With `can_always`, a fourth button (`always_label`) says yes and asks you not to ask again for that kind. `yes` is only sent with yes and no, for older assistants.
+
+## Optional: a model server on this Mac when GLM fails
+
+If GLM online can't answer (no internet, a timeout, an error), Ask Veu says so on the answer and uses a model on your Mac. That's your Ask model in Ollama, or a server that speaks the OpenAI API (llama.cpp's `llama-server`, LM Studio) if you set one. It must be on this Mac:
+
+```
+defaults write local.veu.app askServer http://127.0.0.1:8080
+defaults write local.veu.app askServerModel your-model
+```
+
+It is used only after GLM failed, with no tools: just a plain answer. If it doesn't answer either, Ollama does.
 
 Test runs (`Veu --ask`) add `"test": true`, so your assistant can avoid saving anything. `http://` works only inside private networks (home or Tailscale); anywhere else use `https://`. On a home network, plain `http://` isn't encrypted, so Tailscale or `https://` is better.
 

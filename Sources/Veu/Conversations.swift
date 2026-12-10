@@ -19,6 +19,8 @@ struct AskTurn: Codable, Identifiable, Equatable {
     var assistant: String?
     /// What the assistant asked your yes for, and what you answered.
     var approvals: [Approval]?
+    /// GLM was chosen but didn't answer, so a model on this Mac did: said on the answer.
+    var warning: String?
 }
 
 /// A question and its follow-ups.

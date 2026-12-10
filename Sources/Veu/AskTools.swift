@@ -96,11 +96,24 @@ struct Assistant {
 
     /// `said`: your own words, for when the assistant writes something down. `alone`: they make sense without anything else
     /// (no selected text, and any earlier messages were the assistant's, which remembers them).
-    func tool(said: String, alone: Bool, approvals: ApprovalBox? = nil) -> AskTool {
+    /// The last turns of this conversation, oldest first, as `earlier` [{"user", "veu"}]: what the user's words refer to. Hermes's checker
+    /// only saw "ask Hermes to write the Gmail draft" and guessed which draft from its own memory (Dec 8).
+    static func earlierTurns(_ earlier: [AskTurn], limit: Int = 4000) -> [[String: String]] {
+        var out: [[String: String]] = [], room = limit
+        for t in earlier.suffix(6).reversed() {
+            let user = String(t.question.prefix(800)), veu = String(t.answer.prefix(800))
+            room -= user.count + veu.count
+            guard room >= 0 else { break }
+            out.insert(["user": user, "veu": veu], at: 0)
+        }
+        return out
+    }
+
+    func tool(said: String, alone: Bool, earlier: [AskTurn] = [], approvals: ApprovalBox? = nil) -> AskTool {
         AskTool(
             name: Self.toolName,
             description: "Ask \(name), the user's personal assistant. It may see their calendar, email, plans, menus and the "
-                + "weather, save reminders and notes about what they did, change or undo changes in their plan, and may search the web. It says so if it can't do something.",
+                + "weather, save email drafts, reminders and notes about what they did, change or undo changes in their plan, and may search the web. It says so if it can't do something.",
             properties: ["question": ["type": "string",
                                       "description": "The request in the user's own words, with every number and name exactly as they said it (5.12 may be a problem, not a date). Only add what's missing from earlier in this conversation"],
                          "show_as_is": ["type": "boolean",
@@ -116,6 +129,7 @@ struct Assistant {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if let key = OnlineAI.keychain(Self.keyService) { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
             var body: [String: Any] = ["text": question, "said": said]
+            if !earlier.isEmpty { body["earlier"] = Self.earlierTurns(earlier) }
             if Self.isTest { body["test"] = true }
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
             let start = Date()
