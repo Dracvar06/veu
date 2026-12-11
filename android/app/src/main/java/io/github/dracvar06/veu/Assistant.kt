@@ -84,7 +84,8 @@ object Assistant {
             val said = (listOf(t.answer) + t.approvals.map { it.outcome }.filter { it.isNotEmpty() }).joinToString("\n\n")
             JSONObject().put("user", t.question.take(800)).put("veu", said.take(800))
         })
-        val body = JSONObject().put("text", said).put("said", said)
+        // fresh: answer from this conversation only (earlier), not from Telegram's history (Eloi, Dec 10).
+        val body = JSONObject().put("text", said).put("said", said).put("fresh", true)
         if (before.length() > 0) body.put("earlier", before)
         val (code, json) = post(c, address, body, 90)  // changing a plan can take half a minute
         val reply = json?.optString("reply").orEmpty()
@@ -105,9 +106,6 @@ object Assistant {
     }
 
     /** The conversation on screen, kept until you start a new one. */
-    private fun file(c: Context) = File(c.filesDir, "conversation.json")
-    fun load(c: Context): MutableList<Turn> = runCatching {
-        val a = JSONArray(file(c).readText()); (0 until a.length()).map { Turn.from(a.getJSONObject(it)) }.toMutableList()
-    }.getOrDefault(mutableListOf())
-    fun store(c: Context, turns: List<Turn>) { runCatching { file(c).writeText(JSONArray(turns.map { it.json() }).toString()) } }
+    /** Conversations used to be kept between visits (1.2); now each visit starts new, so the old file goes. */
+    fun forgetSaved(c: Context) { runCatching { File(c.filesDir, "conversation.json").delete() } }
 }

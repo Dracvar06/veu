@@ -68,4 +68,15 @@
     <string name="assistant_address">Address (http://100.…/ask)</string>
     <string name="assistant_key">Key</string>
     <string name="assistant_key_kept">Key (saved; leave empty to keep it)</string>
+    <string name="ask_lectures">Lectures</string>
+    <string name="whisper_on">Speech to text: Whisper, on this phone</string>
+    <string name="whisper_delete_q">Delete Whisper from this phone (575 MB)? Android\'s speech recognition will be used again.</string>
+    <string name="whisper_delete">Delete</string>
+    <string name="whisper_offer">Better speech to text, also in Catalan: Whisper on this phone ›</string>
+    <string name="whisper_title">Whisper on this phone</string>
+    <string name="whisper_explain">The same speech-to-text Veu uses on the Mac, running on this phone: nothing you say leaves it. It downloads 575 MB once (use Wi-Fi). It writes it down after you let go: about as long as you talked (on a Pixel 10, 8 s for 10 s).</string>
+    <string name="whisper_download">Download</string>
+    <string name="whisper_downloading">Downloading Whisper… %1$d%%</string>
+    <string name="whisper_failed">The download didn\'t finish. Tap to try again; it goes on where it stopped.</string>
+    <string name="whisper_writing">Writing it down…</string>
 </resources>

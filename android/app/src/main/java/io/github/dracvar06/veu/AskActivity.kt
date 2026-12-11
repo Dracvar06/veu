@@ -30,7 +30,6 @@ import kotlin.concurrent.thread
  * answer appears here, with Accept · Change · Deny when it waits for your yes. Only shown once an assistant is set.
  */
 class AskActivity : Activity() {
-    companion object { const val LISTEN = "listen" }
 
     private lateinit var chat: LinearLayout
     private lateinit var scroll: ScrollView
@@ -42,6 +41,9 @@ class AskActivity : Activity() {
     private var waiting = false
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private var recorder: WhisperRecorder? = null   // Whisper on the phone, when it's downloaded
+    private var writing = false                     // Whisper is still writing down the last piece
+    private lateinit var speech: TextView
 
     private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
     private fun text(t: String, size: Float, colour: Int = R.color.ink, bold: Boolean = false) = TextView(this).apply {
@@ -65,14 +67,15 @@ class AskActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (!Assistant.isSet(this)) return finish()
-        turns = Assistant.load(this)
+        // A new conversation every time: older ones are in Telegram, not here.
+        Assistant.forgetSaved(this)
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        top.addView(button("‹", false) { finish() }.apply { textSize = 20f; contentDescription = getString(R.string.back) })
+        top.addView(button(getString(R.string.ask_lectures), false) { finish() })
         top.addView(text(Assistant.name(this), 22f, bold = true).apply { setTextIsSelectable(false); setPadding(dp(12), 0, 0, 0) },
             LinearLayout.LayoutParams(0, fit, 1f))
-        top.addView(button(getString(R.string.ask_new), false) { turns.clear(); Assistant.store(this, turns); draw() })
+        top.addView(button(getString(R.string.ask_new), false) { turns.clear(); session++; draw() })
         page.addView(top, row(wide, fit))
 
         chat = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
@@ -97,10 +100,14 @@ class AskActivity : Activity() {
         val talk = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         language = button(Languages.label(this), false) { Languages.next(this); language.text = Languages.label(this) }
             .apply { contentDescription = getString(R.string.ask_language) }
-        talk.addView(language, LinearLayout.LayoutParams(fit, dp(60)))
-        mic = button(getString(R.string.ask_talk), true) {}.apply { textSize = 17f; setOnTouchListener { _, e -> touch(e); true } }
-        talk.addView(mic, LinearLayout.LayoutParams(0, dp(60), 1f).apply { leftMargin = dp(10) })
+        talk.addView(language, LinearLayout.LayoutParams(fit, dp(84)))
+        mic = button(getString(R.string.ask_talk), true) {}.apply { textSize = 19f;  setOnTouchListener { _, e -> touch(e); true } }
+        talk.addView(mic, LinearLayout.LayoutParams(0, dp(84), 1f).apply { leftMargin = dp(10) })
         page.addView(talk, row(wide, fit, 10))
+        speech = text("", 13f, R.color.soft).apply { setTextIsSelectable(false); gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }
+        page.addView(speech, row(wide, fit))
+        speechLine()
+        Whisper.warm(this)
 
         page.setOnApplyWindowInsetsListener { _, w ->
             val i = w.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
@@ -109,10 +116,41 @@ class AskActivity : Activity() {
         }
         setContentView(page)
         draw()
-        if (intent.getBooleanExtra(LISTEN, false) && b == null) mic.post { start() }  // opened with the big button: talk straight away (tap to send)
     }
 
-    override fun onDestroy() { recognizer?.destroy(); super.onDestroy() }
+    override fun onDestroy() { recognizer?.destroy(); recorder?.cancel(); Whisper.release(); super.onDestroy() }
+
+    /** Under the button: which speech-to-text is used, and the offer to download Whisper. */
+    private fun speechLine() {
+        speech.setOnClickListener(null)
+        when {
+            Whisper.ready(this) -> {
+                speech.text = getString(R.string.whisper_on)
+                speech.setOnClickListener {
+                    android.app.AlertDialog.Builder(this).setMessage(R.string.whisper_delete_q)
+                        .setPositiveButton(R.string.whisper_delete) { _, _ -> Whisper.delete(this); speech.postDelayed({ speechLine() }, 500) }
+                        .setNegativeButton(android.R.string.cancel, null).show()
+                }
+            }
+            Whisper.downloading -> speech.text = getString(R.string.whisper_downloading, 0)
+            else -> {
+                speech.text = getString(R.string.whisper_offer)
+                speech.setOnClickListener {
+                    android.app.AlertDialog.Builder(this).setTitle(R.string.whisper_title).setMessage(R.string.whisper_explain)
+                        .setPositiveButton(R.string.whisper_download) { _, _ ->
+                            speech.setOnClickListener(null)
+                            speech.text = getString(R.string.whisper_downloading, 0)
+                            Whisper.download(this, { f -> speech.text = getString(R.string.whisper_downloading, (f * 100).toInt()) }) { err ->
+                                if (isDestroyed) return@download
+                                if (err == null) { speechLine(); Whisper.warm(this) }
+                                else { speechLine(); say(getString(R.string.whisper_failed)) }
+                            }
+                        }
+                        .setNegativeButton(android.R.string.cancel, null).show()
+                }
+            }
+        }
+    }
 
     // Talking. Like Veu on the Mac, it never stops by itself: the phone's recognizer ends at every pause (and ignores the
     // setting that should make it wait), so it's started again at once and what you said is kept, until you let go of
@@ -145,8 +183,9 @@ class AskActivity : Activity() {
     private fun start() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             return requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3)
+        if (waiting || writing) return
+        if (Whisper.ready(this)) return startWhisper()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return say(getString(R.string.ask_no_speech))
-        if (waiting) return
         talking = true; session++; heard = ""; partial = ""; startedAt = System.currentTimeMillis()
         online = false
         // Held: "let go to send"; started by a tap or by opening this screen: "tap to send".
@@ -154,9 +193,22 @@ class AskActivity : Activity() {
         listen(session)
     }
 
+    private fun startWhisper() {
+        talking = true
+        mic.setText(if (mic.isPressed) R.string.ask_listening else R.string.ask_tap_to_send); say(null)
+        input.setText("")
+        val lang = Languages.current(this).substringBefore('-')
+        recorder = WhisperRecorder(this, lang, shown = { t -> input.setText(t); input.setSelection(t.length) }) { text ->
+            recorder = null; writing = false
+            mic.setText(R.string.ask_talk); mic.isEnabled = true
+            if (text.isEmpty()) say(getString(R.string.ask_not_heard)) else { input.setText(text); send(text) }
+        }.also { it.start() }
+    }
+
     private fun stopTalking() {
         if (!talking) return
         talking = false
+        recorder?.let { writing = true; mic.setText(R.string.whisper_writing); mic.isEnabled = false; it.finish(); return }
         mic.setText(R.string.ask_talk)
         if (listening) recognizer?.stopListening()  // its last piece comes in onResults, then it's sent
         else deliver(session)
@@ -261,7 +313,6 @@ class AskActivity : Activity() {
                     is Assistant.Answer.Reply -> { turn.answer = answer.text; turn.approvals.addAll(answer.approvals) }
                     is Assistant.Answer.Failed -> { turn.answer = getString(answer.why, Assistant.name(this)); turn.failed = true }
                 }
-                Assistant.store(this, turns)
                 draw()
             }
         }
@@ -279,8 +330,7 @@ class AskActivity : Activity() {
                 if (reply == null) say(getString(R.string.ask_unreachable, Assistant.name(this)))
                 else {
                     a.outcome = reply
-                    Assistant.store(this, turns)
-                    if (answer == "edit") {  // it asks what to change: the box is ready for your answer
+                        if (answer == "edit") {  // it asks what to change: the box is ready for your answer
                         input.requestFocus()
                         getSystemService(InputMethodManager::class.java).showSoftInput(input, 0)
                     }

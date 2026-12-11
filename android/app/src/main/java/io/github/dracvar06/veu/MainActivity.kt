@@ -65,11 +65,11 @@ class MainActivity : Activity() {
         top.addView(text("Veu", 26f, bold = true), LinearLayout.LayoutParams(0, fit, 1f))
         top.addView(button(getString(R.string.mac), false) { macSettings() })
         page.addView(top, row(wide, fit))
-        // Your own assistant (optional, shown once it's set in My Mac). Big, and it starts listening at once: a small button
-        // next to My Mac was missed, and a question went to the Record button instead (Dec 10).
-        ask = button("", false) { startActivity(android.content.Intent(this, AskActivity::class.java).putExtra(AskActivity.LISTEN, true)) }
-            .apply { textSize = 19f; setTextColor(getColor(R.color.red)); minHeight = dp(68); minimumHeight = dp(68) }
-        page.addView(ask, row(wide, dp(68), 20))
+        // Your own assistant (optional, shown once it's set in My Mac). When it's set, the app opens on it (Eloi asks it
+        // more often than he records), and this screen is for lectures.
+        ask = button("", false) { startActivity(android.content.Intent(this, AskActivity::class.java)) }
+            .apply { textSize = 17f; setTextColor(getColor(R.color.red)) }
+        page.addView(ask, row(wide, dp(52), 16))
 
         bars = Bars(this)
         page.addView(bars, row(wide, dp(96), 36))
@@ -94,6 +94,17 @@ class MainActivity : Activity() {
             w
         }
         setContentView(scroll)
+        if (b == null) openAsk(intent)
+    }
+
+    override fun onNewIntent(i: android.content.Intent) { super.onNewIntent(i); openAsk(i) }
+
+    /** Opened from the app icon, with an assistant set and no lecture recording: go straight to asking. */
+    private fun openAsk(i: android.content.Intent?) {
+        if (i?.action != android.content.Intent.ACTION_MAIN || i.hasCategory(android.content.Intent.CATEGORY_LAUNCHER) != true) return
+        if (!Assistant.isSet(this) || RecordService.current != null) return
+        startActivity(android.content.Intent(this, AskActivity::class.java))
+        @Suppress("DEPRECATION") overridePendingTransition(0, 0)
     }
 
     override fun onResume() { super.onResume(); shown = ""; showAsk(); handler.post(tick); SendJob.schedule(this); MacService.update(this) }

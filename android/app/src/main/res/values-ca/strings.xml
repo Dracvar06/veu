@@ -68,4 +68,15 @@
     <string name="assistant_address">Adreça (http://100.…/ask)</string>
     <string name="assistant_key">Clau</string>
     <string name="assistant_key_kept">Clau (desada; deixa-ho buit per mantenir-la)</string>
+    <string name="ask_lectures">Classes</string>
+    <string name="whisper_on">Veu a text: Whisper, en aquest telèfon</string>
+    <string name="whisper_delete_q">Vols esborrar Whisper d\'aquest telèfon (575 MB)? Es tornarà a fer servir el reconeixement de veu d\'Android.</string>
+    <string name="whisper_delete">Esborra</string>
+    <string name="whisper_offer">Millor veu a text, també en català: Whisper en aquest telèfon ›</string>
+    <string name="whisper_title">Whisper en aquest telèfon</string>
+    <string name="whisper_explain">El mateix veu a text que fa servir Veu al Mac, funcionant en aquest telèfon: res del que dius en surt. Es baixa 575 MB un cop (fes servir el Wi-Fi). Ho escriu quan deixes anar: més o menys el que has parlat (en un Pixel 10, 8 s per 10 s).</string>
+    <string name="whisper_download">Baixa</string>
+    <string name="whisper_downloading">Baixant Whisper… %1$d%%</string>
+    <string name="whisper_failed">La baixada no s\'ha acabat. Toca per tornar-ho a provar; continua on es va aturar.</string>
+    <string name="whisper_writing">Escrivint-ho…</string>
 </resources>
