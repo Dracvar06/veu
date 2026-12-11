@@ -30,6 +30,8 @@ import kotlin.concurrent.thread
  * answer appears here, with Accept · Change · Deny when it waits for your yes. Only shown once an assistant is set.
  */
 class AskActivity : Activity() {
+    companion object { const val LISTEN = "listen" }
+
     private lateinit var chat: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
@@ -108,6 +110,7 @@ class AskActivity : Activity() {
         }
         setContentView(page)
         draw()
+        if (intent.getBooleanExtra(LISTEN, false) && b == null) mic.post { listen() }  // opened with the big button: talk straight away
     }
 
     override fun onDestroy() { recognizer?.destroy(); super.onDestroy() }

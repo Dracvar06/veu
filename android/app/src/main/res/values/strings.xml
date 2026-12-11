@@ -40,7 +40,7 @@
     <string name="cancel_alarm">Cancel</string>
     <string name="mac_channel">Ready for alarms from my Mac</string>
     <string name="mac_alarms">Ring the alarms I ask Veu for on my Mac</string>
-    <string name="ask_button">Ask %1$s</string>
+    <string name="ask_button">🎙  Ask %1$s</string>
     <string name="back">Back</string>
     <string name="ask_new">New</string>
     <string name="ask_hint">Write to %1$s…</string>

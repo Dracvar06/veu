@@ -63,11 +63,13 @@ class MainActivity : Activity() {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(text("Veu", 26f, bold = true), LinearLayout.LayoutParams(0, fit, 1f))
-        // Your own assistant (optional): shown once it's set in My Mac.
-        ask = button("", true) { startActivity(android.content.Intent(this, AskActivity::class.java)) }
-        top.addView(ask, LinearLayout.LayoutParams(fit, fit).apply { rightMargin = dp(8) })
         top.addView(button(getString(R.string.mac), false) { macSettings() })
         page.addView(top, row(wide, fit))
+        // Your own assistant (optional, shown once it's set in My Mac). Big, and it starts listening at once: a small button
+        // next to My Mac was missed, and a question went to the Record button instead (Dec 10).
+        ask = button("", false) { startActivity(android.content.Intent(this, AskActivity::class.java).putExtra(AskActivity.LISTEN, true)) }
+            .apply { textSize = 19f; setTextColor(getColor(R.color.red)); minHeight = dp(68); minimumHeight = dp(68) }
+        page.addView(ask, row(wide, dp(68), 20))
 
         bars = Bars(this)
         page.addView(bars, row(wide, dp(96), 36))

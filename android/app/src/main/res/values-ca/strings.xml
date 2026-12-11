@@ -40,7 +40,7 @@
     <string name="cancel_alarm">Treu-la</string>
     <string name="mac_channel">A punt per a les alarmes del Mac</string>
     <string name="mac_alarms">Fes sonar aquí les alarmes que demano a Veu al Mac</string>
-    <string name="ask_button">Pregunta a %1$s</string>
+    <string name="ask_button">🎙  Pregunta a %1$s</string>
     <string name="back">Enrere</string>
     <string name="ask_new">Nova</string>
     <string name="ask_hint">Escriu a %1$s…</string>
