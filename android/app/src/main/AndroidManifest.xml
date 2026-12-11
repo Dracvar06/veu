@@ -18,6 +18,11 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- The phone's own speech recognition, for asking your assistant. -->
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+    </queries>
+
     <!-- Plain http, but Uploader only ever talks to a Tailscale address, and Tailscale encrypts the way there. -->
     <application
         android:label="Veu"
@@ -32,6 +37,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".AskActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <service android:name=".RecordService" android:exported="false" android:foregroundServiceType="microphone" />
         <service android:name=".SendJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <activity android:name=".AlarmActivity" android:exported="false" android:launchMode="singleInstance" android:excludeFromRecents="true" android:taskAffinity="" />

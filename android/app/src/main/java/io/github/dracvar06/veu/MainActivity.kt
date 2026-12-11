@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var main: Button
     private lateinit var pause: Button
     private lateinit var list: LinearLayout
+    private lateinit var ask: Button
     private var shown = ""
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable { override fun run() { refresh(); handler.postDelayed(this, 100) } }
@@ -62,6 +63,9 @@ class MainActivity : Activity() {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(text("Veu", 26f, bold = true), LinearLayout.LayoutParams(0, fit, 1f))
+        // Your own assistant (optional): shown once it's set in My Mac.
+        ask = button("", true) { startActivity(android.content.Intent(this, AskActivity::class.java)) }
+        top.addView(ask, LinearLayout.LayoutParams(fit, fit).apply { rightMargin = dp(8) })
         top.addView(button(getString(R.string.mac), false) { macSettings() })
         page.addView(top, row(wide, fit))
 
@@ -90,8 +94,13 @@ class MainActivity : Activity() {
         setContentView(scroll)
     }
 
-    override fun onResume() { super.onResume(); shown = ""; handler.post(tick); SendJob.schedule(this); MacService.update(this) }
+    override fun onResume() { super.onResume(); shown = ""; showAsk(); handler.post(tick); SendJob.schedule(this); MacService.update(this) }
     override fun onPause() { handler.removeCallbacks(tick); super.onPause() }
+
+    private fun showAsk() {
+        ask.visibility = if (Assistant.isSet(this)) View.VISIBLE else View.GONE
+        ask.text = getString(R.string.ask_button, Assistant.name(this))
+    }
 
     private fun begin() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) RecordService.send(this, RecordService.START)
@@ -209,11 +218,28 @@ class MainActivity : Activity() {
         val alarms = CheckBox(this).apply { setText(R.string.mac_alarms); isChecked = Store.macAlarms(context) }
         val answer = text("", 15f, bold = true)
         for (v in listOf(address, code, auto, alarms, answer)) box.addView(v, row(wide, fit, 8))
+        // Your own assistant, asked from the phone straight away (not through the Mac).
+        box.addView(text(getString(R.string.assistant_title), 17f, bold = true), row(wide, fit, 20))
+        box.addView(text(getString(R.string.assistant_help), 14f, R.color.soft), row(wide, fit, 4))
+        val helperName = EditText(this).apply { setHint(R.string.assistant_name); setText(context.getSharedPreferences("veu", MODE_PRIVATE).getString("assistantName", "")); setSingleLine() }
+        val helperAddress = EditText(this).apply {
+            setHint(R.string.assistant_address); setText(Assistant.address(context)); setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val helperKey = EditText(this).apply {
+            setHint(if (Assistant.hasKey(context)) R.string.assistant_key_kept else R.string.assistant_key); setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        for (v in listOf(helperName, helperAddress, helperKey)) box.addView(v, row(wide, fit, 8))
         val dialog = AlertDialog.Builder(this).setTitle(R.string.mac).setView(ScrollView(this).apply { addView(box) })
             .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.save, null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 Store.save(this, address.text.toString(), code.text.toString(), auto.isChecked, alarms.isChecked)
+                val helper = helperAddress.text.toString().trim()
+                if (helper.isNotEmpty() && !Assistant.allowed(helper)) { answer.setText(R.string.ask_bad_address); return@setOnClickListener }
+                Assistant.save(this, helperName.text.toString(), helper, helperKey.text.toString())
+                showAsk()
                 MacService.update(this)
                 if (alarms.isChecked) askForAlarms()
                 answer.text = "…"
