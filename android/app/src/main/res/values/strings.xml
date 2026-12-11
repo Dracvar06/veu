@@ -46,13 +46,14 @@
     <string name="ask_hint">Write to %1$s…</string>
     <string name="ask_send">Send</string>
     <string name="ask_language">Language you speak in</string>
-    <string name="ask_talk">Talk</string>
-    <string name="ask_listening">Listening… tap to stop</string>
+    <string name="ask_talk">Hold to talk · or tap</string>
+    <string name="ask_listening">Listening… let go to send</string>
+    <string name="ask_tap_to_send">Listening… tap to send</string>
     <string name="ask_no_speech">This phone has no speech recognition. You can write instead.</string>
     <string name="ask_not_heard">Didn\'t catch that</string>
     <string name="ask_speech_offline">Speech recognition needs the internet for this language right now</string>
     <string name="ask_speech_failed">Speech recognition didn\'t work. Try again or write.</string>
-    <string name="ask_empty">Ask %1$s about your day, your plan, your email… Tap Talk or write below.</string>
+    <string name="ask_empty">Ask %1$s about your day, your plan, your email… Hold the button below and talk, or write.</string>
     <string name="ask_thinking">%1$s is thinking…</string>
     <string name="ask_unreachable">Can\'t reach %1$s. Is Tailscale on?</string>
     <string name="ask_wrong_key">%1$s refused the key. Store it again in My Mac.</string>

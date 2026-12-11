@@ -7,8 +7,8 @@ android {
         applicationId = "io.github.dracvar06.veu"
         minSdk = 31
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 5
+        versionName = "1.2.2"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

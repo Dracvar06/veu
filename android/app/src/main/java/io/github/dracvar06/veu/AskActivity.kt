@@ -98,8 +98,7 @@ class AskActivity : Activity() {
         language = button(Languages.label(this), false) { Languages.next(this); language.text = Languages.label(this) }
             .apply { contentDescription = getString(R.string.ask_language) }
         talk.addView(language, LinearLayout.LayoutParams(fit, dp(60)))
-        mic = button(getString(R.string.ask_talk), true) { if (listening) recognizer?.stopListening() else listen() }
-            .apply { textSize = 18f }
+        mic = button(getString(R.string.ask_talk), true) {}.apply { textSize = 17f; setOnTouchListener { _, e -> touch(e); true } }
         talk.addView(mic, LinearLayout.LayoutParams(0, dp(60), 1f).apply { leftMargin = dp(10) })
         page.addView(talk, row(wide, fit, 10))
 
@@ -110,31 +109,109 @@ class AskActivity : Activity() {
         }
         setContentView(page)
         draw()
-        if (intent.getBooleanExtra(LISTEN, false) && b == null) mic.post { listen() }  // opened with the big button: talk straight away
+        if (intent.getBooleanExtra(LISTEN, false) && b == null) mic.post { start() }  // opened with the big button: talk straight away (tap to send)
     }
 
     override fun onDestroy() { recognizer?.destroy(); super.onDestroy() }
 
-    // Talking
+    // Talking. Like Veu on the Mac, it never stops by itself: the phone's recognizer ends at every pause (and ignores the
+    // setting that should make it wait), so it's started again at once and what you said is kept, until you let go of
+    // the button, or tap it again if you tapped to start.
 
-    /** `online`: Google's servers instead of the phone (Catalan isn't on the phone: its speech pack doesn't exist). */
-    private fun listen(online: Boolean = false) {
+    private var talking = false    // you want it to listen
+    private var session = 0        // one press, so a late answer from an earlier one is ignored
+    private var heard = ""         // the finished pieces of this press
+    private var partial = ""       // the piece being heard now
+    private var online = false     // the language has no pack on the phone: Google's servers
+    private var downAt = 0L
+    private var startedAt = 0L
+
+    private fun touch(e: android.view.MotionEvent) {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                mic.isPressed = true
+                downAt = System.currentTimeMillis()
+                if (talking) stopTalking() else start()
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                mic.isPressed = false
+                // Held: letting go sends. A quick tap: it goes on listening until the next tap.
+                if (talking && System.currentTimeMillis() - downAt > 500) stopTalking()
+                else if (talking) mic.setText(R.string.ask_tap_to_send)
+            }
+        }
+    }
+
+    private fun start() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             return requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3)
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return say(getString(R.string.ask_no_speech))
+        if (waiting) return
+        talking = true; session++; heard = ""; partial = ""; startedAt = System.currentTimeMillis()
+        online = false
+        // Held: "let go to send"; started by a tap or by opening this screen: "tap to send".
+        mic.setText(if (mic.isPressed) R.string.ask_listening else R.string.ask_tap_to_send); say(null)
+        listen(session)
+    }
+
+    private fun stopTalking() {
+        if (!talking) return
+        talking = false
+        mic.setText(R.string.ask_talk)
+        if (listening) recognizer?.stopListening()  // its last piece comes in onResults, then it's sent
+        else deliver(session)
+    }
+
+    private fun shown() = listOf(heard, partial).filter { it.isNotBlank() }.joinToString(" ")
+
+    private fun deliver(s: Int) {
+        if (s != session) return
+        session++  // once
+        listening = false
+        val text = shown().trim()
+        heard = ""; partial = ""
+        mic.setText(R.string.ask_talk)
+        if (text.isEmpty()) say(getString(R.string.ask_not_heard)) else { input.setText(text); send(text) }
+    }
+
+    /** One piece; when it ends at a pause and you're still talking, the next starts at once. */
+    private fun listen(s: Int) {
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also { recognizer = it }
-        val lang = Languages.current(this)
+        fun again() {
+            // Ten minutes is far more than a question: a forgotten tap shouldn't listen all day.
+            if (talking && s == session && System.currentTimeMillis() - startedAt < 10 * 60_000) listen(s) else deliver(s)
+        }
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(p: Bundle?) { listening = true; mic.setText(R.string.ask_listening); say(null) }
-            override fun onPartialResults(p: Bundle?) { best(p)?.let { input.setText(it); input.setSelection(it.length) } }
-            override fun onResults(p: Bundle?) { stopped(); best(p)?.takeIf { it.isNotBlank() }?.let { input.setText(it); send(it) } }
+            override fun onReadyForSpeech(p: Bundle?) { listening = true }
+            override fun onPartialResults(p: Bundle?) {
+                if (s != session) return
+                partial = best(p).orEmpty(); input.setText(shown()); input.setSelection(input.text.length)
+            }
+            override fun onResults(p: Bundle?) {
+                if (s != session) return
+                listening = false
+                val piece = best(p).orEmpty().ifBlank { partial }
+                heard = listOf(heard, piece).filter { it.isNotBlank() }.joinToString(" "); partial = ""
+                input.setText(heard); input.setSelection(input.text.length)
+                again()
+            }
             override fun onError(e: Int) {
-                stopped()
-                if (!online && (e == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || e == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE))
-                    return listen(online = true)
-                say(getString(if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) R.string.ask_not_heard
-                    else if (e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) R.string.ask_speech_offline
+                if (s != session) return
+                listening = false
+                when (e) {
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                        if (!online) { online = true; return listen(s) }
+                    // A pause with nothing said, or the end you asked for: keep what there is.
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_CLIENT -> {
+                        if (partial.isNotBlank()) { heard = shown(); partial = "" }
+                        return again()
+                    }
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> { mic.postDelayed({ again() }, 150); return }
+                }
+                talking = false
+                say(getString(if (e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) R.string.ask_speech_offline
                     else R.string.ask_speech_failed))
+                if (shown().isNotBlank()) deliver(s) else { session++; mic.setText(R.string.ask_talk) }
             }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(v: Float) {}
@@ -144,11 +221,10 @@ class AskActivity : Activity() {
         })
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Languages.current(this@AskActivity))
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, !online)  // on the phone when it can
-            // You pause to think: wait a bit longer before deciding you're done.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)  // (often ignored)
             if (Build.VERSION.SDK_INT >= 34 && !online) {  // switch when you switch language (only on the phone)
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, ArrayList(Languages.all))
@@ -158,10 +234,9 @@ class AskActivity : Activity() {
     }
 
     private fun best(p: Bundle?) = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-    private fun stopped() { listening = false; mic.setText(R.string.ask_talk) }
 
     override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
-        if (code == 3 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) listen()
+        if (code == 3 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
     }
 
     private fun say(t: String?) { status.text = t ?: ""; status.visibility = if (t.isNullOrEmpty()) View.GONE else View.VISIBLE }
