@@ -585,6 +585,10 @@ struct AIPane: View {
                         Text("Store its key once: run this in Terminal and paste the key when it asks.")
                         Text(Assistant.keyCommand).font(.callout.monospaced()).textSelection(.enabled)
                     }
+                    if let assistant = prefs.assistant {
+                        Toggle(Lf("Let %@ set alarms on this Mac", assistant.name), isOn: $prefs.assistantAlarms)
+                        Hint(text: Lf("Alarms you ask %@ for on this Mac ring here, as if you had asked Veu. Veu keeps one request waiting at it, so they arrive within seconds; it never connects to the Mac. Alarms you set with Veu are told to it, so it knows which you have. It only works if your assistant supports it (see the README).", assistant.name))
+                    }
                 }
                 if hasKey == false {
                     Text("No key stored yet, so the model below answers. Run this in Terminal and paste your Hetzner key when it asks:")

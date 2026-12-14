@@ -114,6 +114,8 @@ final class Prefs: ObservableObject {
     @Published var assistantName: String { didSet { d.set(assistantName, forKey: "assistantName") } }
     /// Ask Veu (online) may set alarms and open apps on this Mac.
     @Published var askActs: Bool { didSet { d.set(askActs, forKey: "askActs") } }
+    /// Your assistant may set alarms that ring on this Mac (and hears about the ones set here).
+    @Published var assistantAlarms: Bool { didSet { d.set(assistantAlarms, forKey: "assistantAlarms"); AssistantAlarms.shared.update() } }
     var assistant: Assistant? { askAssistant ? Assistant(name: assistantName, address: assistantURL) : nil }
     /// A model server on this Mac that answers when GLM online can't (LocalServer). No setting in the window: set with
     /// `defaults write local.veu.app askServer http://127.0.0.1:PORT` and `askServerModel NAME`. Off by default.
@@ -224,6 +226,7 @@ final class Prefs: ObservableObject {
         askSeesScreen = d.bool(forKey: "askSeesScreen")
         askAssistant = d.bool(forKey: "askAssistant")
         askActs = d.bool(forKey: "askActs")
+        assistantAlarms = d.bool(forKey: "assistantAlarms")
         assistantURL = d.string(forKey: "assistantURL") ?? ""
         assistantName = d.string(forKey: "assistantName") ?? ""
         askReplaces = d.object(forKey: "askReplaces") as? Bool ?? true
@@ -396,7 +399,7 @@ final class Prefs: ObservableObject {
     func resetAll() {
         for key in ["shortcuts", "micKey", "language", "autoLanguages", "languageBoosts", "mainLanguage", "mainLanguageBoost", "aiModel", "styles", "defaultStyle", "removeFillers",
                     "smartSpace", "letterLayout", "sounds", "livePreview", "speakerMode", "muteSpeakers", "placement", "idleMinutes", "lectureFolder",
-                    "keepLectureAudio", "phoneInbox", "phoneCode", "lectureSpeakers", "lectureContinueMinutes", "askModel", "askOnline", "askSeesScreen", "askAssistant", "askActs", "assistantURL", "assistantName", "askReplaces", "keepConversations"] {
+                    "keepLectureAudio", "phoneInbox", "phoneCode", "lectureSpeakers", "lectureContinueMinutes", "askModel", "askOnline", "askSeesScreen", "askAssistant", "askActs", "assistantAlarms", "assistantURL", "assistantName", "askReplaces", "keepConversations"] {
             d.removeObject(forKey: key)
         }
         lectureFolder = Self.defaultLectureFolder
@@ -416,6 +419,7 @@ final class Prefs: ObservableObject {
         askSeesScreen = false
         askAssistant = false
         askActs = false
+        assistantAlarms = false
         assistantURL = ""
         assistantName = ""
         askReplaces = true

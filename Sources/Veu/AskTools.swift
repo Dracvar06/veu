@@ -115,7 +115,7 @@ struct Assistant {
             description: "Ask \(name), the user's personal assistant. It may see their calendar, email, plans, menus and the "
                 + "weather, save email drafts, reminders and notes about what they did, change or undo changes in their plan, and may search the web. It says so if it can't do something.",
             properties: ["question": ["type": "string",
-                                      "description": "The request in the user's own words, with every number and name exactly as they said it (5.12 may be a problem, not a date). Only add what's missing from earlier in this conversation"],
+                                      "description": "What the user's LATEST message asks for, in their own words, with every number and name exactly as they said it (5.12 may be a problem, not a date). Only add what's missing from earlier in this conversation. Never a request they didn't make"],
                          "show_as_is": ["type": "boolean",
                                         "description": "true (almost always): the user sees \(name)'s answer as it is. false only if the user asked you to do something more with it: write a message from it, translate it, compare or calculate. Rewording, shortening or a different language of the answer are not reasons"]],
             required: ["question", "show_as_is"]
@@ -156,6 +156,34 @@ struct Assistant {
                 } else {
                     done(.forModel("\(name) can't be reached right now: its machine, or the connection to it, may be off. \(guess)"))
                 }
+            }.resume()
+            session.finishTasksAndInvalidate()
+        }
+    }
+
+    /// Another route of the same assistant, next to the address (`.../ask` → `.../acts`), with the key. `done` on a background
+    /// thread with the status (0 = no answer) and the JSON.
+    func call(_ method: String, _ path: String, _ body: [String: Any]? = nil, timeout: TimeInterval = 20,
+              done: @escaping (Int, [String: Any]?) -> Void) {
+        var parts = URLComponents(url: url.deletingLastPathComponent().appendingPathComponent(path.components(separatedBy: "?")[0]),
+                                  resolvingAgainstBaseURL: false)
+        if path.contains("?") { parts?.percentEncodedQuery = path.components(separatedBy: "?")[1] }
+        guard let target = parts?.url else { return done(0, nil) }
+        var req = URLRequest(url: target)
+        req.httpMethod = method
+        req.timeoutInterval = timeout
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        DispatchQueue.global(qos: .utility).async {
+            if let key = OnlineAI.keychain(Self.keyService) { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = timeout
+            config.timeoutIntervalForResource = timeout + 5
+            let session = URLSession(configuration: config)
+            session.dataTask(with: req) { data, response, _ in
+                done((response as? HTTPURLResponse)?.statusCode ?? 0, data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])
             }.resume()
             session.finishTasksAndInvalidate()
         }

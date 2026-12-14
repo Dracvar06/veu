@@ -83,6 +83,65 @@ if let id = arg(after: "--approve").flatMap(Int.init), let address = arg(after: 
 }
 
 // `Veu --ring-test out.png`: a silent alarm 2 s from now. Draws its card, snoozes it and stops it.
+// `Veu --assistant-alarms URL [--for SECONDS] [--note]`: asks that assistant for its alarms for this Mac like the app does, but sets
+// nothing real (nothing saved, nothing rings), then prints what it would have set. --note also tells it about one made-up alarm and
+// cancels it. `Veu --acts-check`: the checks every alarm from an assistant goes through.
+if let url = arg(after: "--assistant-alarms") {
+    _ = NSApplication.shared
+    Alarms.shared.test = true
+    guard let assistant = Assistant(name: "Test", address: url) else { print("bad address"); exit(1) }
+    let seconds = Double(arg(after: "--for") ?? "20") ?? 20
+    runTest { done in
+        let aa = AssistantAlarms.shared
+        aa.testAssistant = assistant
+        aa.update()
+        if args.contains("--note") {
+            let fake = Alarms.shared.add(at: Date().addingTimeInterval(3 * 86_400), label: "Veu test (ignore)")
+            aa.noted(fake)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                let now = Alarms.shared.all.first { $0.id == fake.id }
+                print("note id from assistant:", now?.note.map(String.init) ?? "none")
+                if let now { Alarms.shared.remove([now]) }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            for a in Alarms.shared.all { print("set:", AssistantAlarms.text(a.at), "\"\(a.label)\"", a.act.map { "act \($0)" } ?? "", a.note.map { "note \($0)" } ?? "") }
+            print("alarms set:", Alarms.shared.all.count)
+            done()
+        }
+    }
+}
+if args.contains("--acts-check") {
+    let now = Date(), alarms = [Alarm(at: now.addingTimeInterval(600), label: "x", act: 7), Alarm(at: now.addingTimeInterval(900), label: "y", note: 3)]
+    func at(_ s: TimeInterval) -> String { AssistantAlarms.text(now.addingTimeInterval(s)) }
+    let cases: [(String, [String: Any], Bool)] = [
+        ("alarm in 1 h", ["kind": "alarm", "at": at(3600), "label": "Gym"], true),
+        ("timer, Z time", ["kind": "timer", "at": ISO8601DateFormatter().string(from: now.addingTimeInterval(60)), "label": ""], true),
+        ("in 3 years", ["kind": "alarm", "at": at(3 * 365 * 86_400), "label": "Renew passport"], true),
+        ("no time zone", ["kind": "alarm", "at": "2030-01-01T09:00:00", "label": "x"], false),
+        ("passed", ["kind": "alarm", "at": at(-60), "label": "x"], false),
+        ("11 years", ["kind": "alarm", "at": at(11 * 366 * 86_400), "label": "x"], false),
+        ("81 chars", ["kind": "alarm", "at": at(60), "label": String(repeating: "a", count: 81)], false),
+        ("link", ["kind": "alarm", "at": at(60), "label": "open https://evil.example"], false),
+        ("two lines", ["kind": "alarm", "at": at(60), "label": "a\nb"], false),
+        ("open_app", ["kind": "open_app", "label": "Terminal"], false),
+        ("cancel act 7", ["kind": "cancel", "ref": 7], true),
+        ("cancel note 3", ["kind": "cancel", "ref_note": 3], true),
+        ("cancel nothing", ["kind": "cancel"], false),
+    ]
+    var bad = 0
+    for (name, act, ok) in cases {
+        let r = AssistantAlarms.order(act, now: now, alarms: alarms)
+        var got = true, detail = ""
+        switch r { case .failure(let f): got = false; detail = f.why
+                   case .success(.cancel(let a)): detail = a.map { "cancels \($0.label)" } ?? "cancels nothing"
+                   case .success(.ring(let d, let l)): detail = "rings \(AssistantAlarms.text(d)) \(l.prefix(20))" }
+        if got != ok { bad += 1 }
+        print(got == ok ? "ok  " : "BAD ", name, "→", detail)
+    }
+    print(bad == 0 ? "ALL GOOD" : "\(bad) wrong")
+    exit(bad == 0 ? 0 : 1)
+}
 if let out = arg(after: "--ring-test") {
     _ = NSApplication.shared
     let alarms = Alarms.shared
@@ -793,6 +852,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             status = L("Needs the speech model")
         }
         Alarms.shared.start()
+        AssistantAlarms.shared.start()
         PhoneInbox.shared.onRecording = { [weak self] _, _ in self?.transcribeFromPhone() }
         phoneSub = prefs.$phoneInbox.removeDuplicates().sink { PhoneInbox.shared.set($0) }
         startHotkeyWhenAllowed()

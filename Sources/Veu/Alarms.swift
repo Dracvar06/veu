@@ -5,6 +5,10 @@ struct Alarm: Codable, Identifiable, Equatable {
     var id = UUID()
     var at: Date
     var label: String
+    /// Set by your assistant: its number there, so it can cancel it.
+    var act: Int? = nil
+    /// Set here and told to your assistant: its number there, so it can be crossed out when you cancel it.
+    var note: Int? = nil
 }
 
 /// Alarms and timers you ask Veu for. They ring on this Mac, with a card under the notch, and survive closing Veu.
@@ -32,18 +36,30 @@ final class Alarms {
         check()
     }
 
-    /// The same alarm twice stays one.
-    func add(at: Date, label: String) {
-        guard !all.contains(where: { abs($0.at.timeIntervalSince(at)) < 1 && $0.label == label }) else { return }
-        all = (all + [Alarm(at: at, label: label)]).sorted { $0.at < $1.at }
+    /// The same alarm twice stays one. Returns it.
+    @discardableResult
+    func add(at: Date, label: String, act: Int? = nil) -> Alarm {
+        if let same = all.first(where: { (act != nil && $0.act == act) || (abs($0.at.timeIntervalSince(at)) < 1 && $0.label == label) }) { return same }
+        let alarm = Alarm(at: at, label: label, act: act)
+        all = (all + [alarm]).sorted { $0.at < $1.at }
         save()
         check()
+        return alarm
     }
 
-    func remove(_ gone: [Alarm]) {
-        all.removeAll { gone.contains($0) }
+    /// Your assistant gave the number it knows this alarm by.
+    func setNote(_ note: Int, for id: UUID) {
+        guard let i = all.firstIndex(where: { $0.id == id }) else { return }
+        all[i].note = note
+        save()
+    }
+
+    /// `told`: false when your assistant asked for it (it knows already).
+    func remove(_ gone: [Alarm], told: Bool = true) {
+        all.removeAll { a in gone.contains { $0.id == a.id } }
         save()
         check()
+        if told { for a in gone { AssistantAlarms.shared.cancelled(a) } }
     }
 
     private func save() {
@@ -238,7 +254,11 @@ enum MacTools {
                         guard !left.isEmpty else {
                             return done(.forModel(failed ? "Not all were cancelled: the phone didn't answer. Tell the user to cancel it there, in the Veu app." : "Cancelled: \(list(gone))." + missing))
                         }
-                        PhoneAlarms.send("DELETE", "/alarm?id=" + left.removeFirst().phoneID!) { if $0 == nil { failed = true }; next() }
+                        let phoneID = left.removeFirst().phoneID!
+                        PhoneAlarms.send("DELETE", "/alarm?id=" + phoneID) {
+                            if $0 == nil { failed = true } else { DispatchQueue.main.async { AssistantAlarms.shared.cancelledOnPhone(phoneID: phoneID) } }
+                            next()
+                        }
                     }
                     next()
                 }
@@ -320,7 +340,7 @@ enum MacTools {
         let when = "\(text(alarm)), in \(Int((wait / 60).rounded())) min."
 
         func here(_ why: String) {
-            Alarms.shared.add(at: at, label: label)
+            AssistantAlarms.shared.noted(Alarms.shared.add(at: at, label: label))
             var said = "Set on the Mac: \(when)\(why)"
             if wait > Alarms.keepsAwake { said += " Tell the user, briefly: it only rings if the Mac is awake then." }
             else if wait > 1200 { said += " Tell the user, briefly: it won't ring with the lid closed." }
@@ -329,7 +349,12 @@ enum MacTools {
         }
         guard PhoneAlarms.address != nil, (args["where"] as? String)?.lowercased() != "mac" else { return here("") }
         PhoneAlarms.send("POST", "/alarm", ["at": Int(at.timeIntervalSince1970 * 1000), "label": label]) { list in
-            if list != nil { return done("Set on the phone: \(when) It rings there whatever the Mac does.") }
+            if let list {
+                if let placed = list.first(where: { abs($0.alarm.at.timeIntervalSince(at)) < 1 && $0.label == label }) {
+                    DispatchQueue.main.async { AssistantAlarms.shared.notedOnPhone(phoneID: placed.id, at: at, label: label) }
+                }
+                return done("Set on the phone: \(when) It rings there whatever the Mac does.")
+            }
             // It may have got there with only the answer lost: two alarms are better than none.
             here(" The phone didn't answer, so it's on the Mac instead: tell the user that first.")
         }

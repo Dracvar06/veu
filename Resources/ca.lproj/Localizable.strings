@@ -343,3 +343,6 @@
 "empty answer" = "resposta buida";
 "⚠️ GLM didn't answer (%@), so this is from %@ on your Mac." = "⚠️ GLM no ha respost (%@): aquesta resposta és de %@ al teu Mac.";
 "Answering with %@ on this Mac (~30 s)…" = "Responent amb %@ en aquest Mac (~30 s)…";
+
+"Let %@ set alarms on this Mac" = "Deixa que %@ posi alarmes en aquest Mac";
+"Alarms you ask %@ for on this Mac ring here, as if you had asked Veu. Veu keeps one request waiting at it, so they arrive within seconds; it never connects to the Mac. Alarms you set with Veu are told to it, so it knows which you have. It only works if your assistant supports it (see the README)." = "Les alarmes que demanis a %@ per a aquest Mac sonen aquí, com si les haguessis demanat a Veu. Veu hi té sempre una petició esperant, així que arriben en pocs segons; l'assistent mai es connecta al Mac. Les alarmes que posis amb Veu també les hi diu, perquè sàpiga quines tens. Només funciona si el teu assistent ho permet (mira el README).";
