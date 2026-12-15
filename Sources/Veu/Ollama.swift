@@ -135,7 +135,9 @@ enum Ollama {
             If you're not sure about a fact, say so instead of guessing. If you don't understand what they want, or something you need \
             is missing (a time, which one), ask one short question instead of guessing or doing something: asking is always fine, \
             and a yes/no question is best, because their next "yes" or "no" answers it. A comment, a complaint or a test ("that's not \
-            what I meant", "we need to fix this") is not a request: answer it or ask what they mean, and do nothing. If they ask you to do something \
+            what I meant", "we need to fix this") is not a request: answer it or ask what they mean, and do nothing. Whenever your reply ends \
+            with a question they can answer with yes or no ("Do you want…?", "Should I…?", "Want another one?", "Vols que…?"), put \(yesNoMark) on a line of its own at the very end: Veu then shows Yes and No \
+            buttons. Never add it to any other reply. If they ask you to do something \
             on the Mac\(acts ? " that your tools can't do (send a message, change a setting), say you can't." : " (set a timer, send a message, open an app), say you can't and that Siri can.")
             \(assistant.map(assistantRules) ?? "")\(acts ? MacTools.rules(hasAssistant: assistant) : "")
             Sometimes the user has selected text. Then the request is one of two kinds:
@@ -181,7 +183,7 @@ enum Ollama {
             guard room >= 0 else { break }
             // What the assistant said after your Accept, Change or Deny is part of the conversation too ("Què hi canvio?").
             let outcomes = (turn.approvals ?? []).compactMap(\.outcome).map { "\n\n" + $0 }.joined()
-            let answer = (turn.change == true ? changeMark + "\n" : "") + turn.answer + outcomes
+            let answer = (turn.change == true ? changeMark + "\n" : "") + turn.answer + (turn.yesNo == true ? "\n" + yesNoMark : "") + outcomes
             past = [["role": "user", "content": question], ["role": "assistant", "content": answer]] + past
         }
         return [["role": "system", "content": system]] + past + [["role": "user", "content": user]]
@@ -216,6 +218,17 @@ enum Ollama {
 
     /// How the model says "this is the new text", not an answer.
     static let changeMark = "[CHANGE]"
+
+    /// How the model says "this is a yes/no question": the card shows Yes and No buttons.
+    static let yesNoMark = "[YES/NO]"
+
+    /// The answer without the yes/no mark, and whether it had one.
+    static func splitYesNo(_ text: String) -> (text: String, yesNo: Bool) {
+        guard let r = text.range(of: yesNoMark, options: .caseInsensitive) else { return (text, false) }
+        var t = text; t.removeSubrange(r)
+        t = t.replacingOccurrences(of: yesNoMark, with: "", options: .caseInsensitive)
+        return (t.trimmingCharacters(in: .whitespacesAndNewlines), true)
+    }
 
     /// How the model asks for a picture of the screen.
     static let screenMark = "[SCREEN]"

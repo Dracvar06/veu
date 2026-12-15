@@ -322,6 +322,8 @@ final class IndicatorModel: ObservableObject {
     var onReplace: () -> Void = {}
     /// Your yes (true) or no to something your assistant asked about: the turn, then the approval's id.
     var onApprove: (UUID, Int, Approval.Answer) -> Void = { _, _, _ in }
+    /// Yes or No to a question Veu asked: sent as your next message.
+    var onReply: (String) -> Void = { _ in }
     /// What Whisper has heard so far (rough; the final text is written when you stop).
     @Published var live = ""
     /// Lectures keep the notch small; hovering shows Pause and Stop.
@@ -387,6 +389,7 @@ final class IndicatorModel: ObservableObject {
         for t in turns {
             total += height(t.question, width: chatWidth - 64) + 10 + 8 + height(t.answer, width: chatWidth - 6) + 12
             if let w = t.warning { total += height(w, width: chatWidth - 6) + 8 }
+            if t.yesNo == true, t.id == turns.last?.id, pending == nil { total += 26 + 8 }
             for a in t.approvals ?? [] {
                 total += height(a.what, width: chatWidth - 26) + min(6 * 15, height(a.detail, width: chatWidth - 26))
                     + (a.why.isEmpty ? 0 : height(a.why, width: chatWidth - 26)) + (a.after == nil ? 0 : 16)
@@ -560,6 +563,12 @@ struct IndicatorView: View {
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             ForEach(turn.approvals ?? []) { approval($0, in: turn.id) }
+                            if turn.yesNo == true, turn.id == model.turns.last?.id, model.pending == nil {
+                                HStack(spacing: 8) {
+                                    CopyButton(title: L("Yes"), symbol: "checkmark") { model.onReply(L("Yes")) }
+                                    CopyButton(title: L("No"), symbol: "xmark", tint: .white.opacity(0.16)) { model.onReply(L("No")) }
+                                }
+                            }
                         }
                         .id(turn.id)
                     }

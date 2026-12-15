@@ -62,11 +62,12 @@ if let question = arg(after: "--ask") {
             AskVeu.answer(q, selection: sel, earlier: turns, online: online, canSee: screen != nil, assistant: assistant, acts: acts, model: model, small: small,
                           server: server, wait: { print("  (\(Int(Date().timeIntervalSince(start) * 1000)) ms) WAIT NOTE: \($0)") }) { answer, source in
                 if let w = source.warning { print("  WARNING: \(w)") }
-                let (text, change) = Ollama.splitChange(answer ?? "(no answer)")
-                print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(!source.online ? "this Mac: " + model : "online" + (source.sawScreen ? ", LOOKED AT THE SCREEN" : "") + (source.assistant.map { ", ASKED \($0)" } ?? "")) | \(change ? "CHANGES THE TEXT" : "answer") | \(text)")
+                let (changed, change) = Ollama.splitChange(answer ?? "(no answer)"), (text, yesNo) = Ollama.splitYesNo(changed)
+                print("\(q)\n  \(Int(Date().timeIntervalSince(start) * 1000)) ms | \(!source.online ? "this Mac: " + model : "online" + (source.sawScreen ? ", LOOKED AT THE SCREEN" : "") + (source.assistant.map { ", ASKED \($0)" } ?? "")) | \(change ? "CHANGES THE TEXT" : yesNo ? "YES/NO BUTTONS" : "answer") | \(text)")
                 if acts { print("  alarms: " + Alarms.shared.all.map { "\($0.at.formatted(date: .numeric, time: .standard)) \($0.label)" }.joined(separator: " | ") + "  phone: " + PhoneAlarms.testPhone.map { "\($0.alarm.at.formatted(date: .numeric, time: .standard)) \($0.label)" }.joined(separator: " | ")) }
                 for a in source.approvals { print("  WAITS FOR YES #\(a.id): \(a.what) | \(a.why)\n    \(a.detail.replacingOccurrences(of: "\n", with: "\n    "))") }
-                turns.append(AskTurn(question: q, selection: sel, answer: text, online: source.online, change: change, assistant: source.assistant))
+                turns.append(AskTurn(question: q, selection: sel, answer: text, online: source.online, change: change, assistant: source.assistant,
+                                     yesNo: yesNo && !change ? true : nil))
                 next()
             }
         }
@@ -373,6 +374,9 @@ if let out = arg(after: "--render-notch") {
             model.askKeys = "fn ⌘"
             model.answerSource = AskVeu.source(AskTurn(question: "", answer: "", online: true))
             model.turns = [AskTurn(question: "Quina és la capital de Noruega?", answer: "La capital de Noruega és Oslo.")]
+            if args.contains("--yesno") {  // Veu asks you something: Yes and No buttons
+                model.turns = [AskTurn(question: "No, el que vull dir és que ho hem d'arreglar.", answer: "D'acord. Vols que avisi la sessió de Hermes perquè ho miri?", online: true, yesNo: true)]
+            }
             if args.contains("--warning") {  // GLM failed, a model on this Mac answered
                 model.turns[0].warning = Lf("⚠️ GLM didn't answer (%@), so this is from %@ on your Mac.", L("no internet"), "Qwen4")
                 model.answerSource = AskVeu.source(model.turns[0])
@@ -805,6 +809,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Paster.paste(text, smartSpace: false) }
         }
         indicator.model.onSend = { [weak self] in self?.sendWritten() }
+        indicator.model.onReply = { [weak self] word in  // Yes or No under a question
+            guard let self, self.session == .idle else { return }
+            self.indicator.model.draft = word
+            self.sendWritten()
+        }
         indicator.model.onApprove = { [weak self] turn, id, answer in self?.approve(turn: turn, id: id, answer: answer) }
         indicator.model.onType = { [weak self] in self?.indicator.startTyping() }
         AskVeu.onContinue = { [weak self] past in
@@ -1478,13 +1487,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 return
             }
-            let reply = Ollama.splitChange(answer)
+            let split = Ollama.splitChange(answer), yesNo = Ollama.splitYesNo(split.text)
+            let reply = (text: yesNo.text, change: split.change)
             // A translation of the selected text is always a new version of it, marked or not.
             let change = selected != nil && (reply.change || Ollama.translationTarget(in: question) != nil)
             self.conversation.turns.append(AskTurn(question: question, selection: isNew ? selected : nil,
                                                    answer: reply.text, online: source.online, change: change,
                                                    sawScreen: source.sawScreen, assistant: source.assistant,
-                                                   approvals: source.approvals.isEmpty ? nil : source.approvals, warning: source.warning))
+                                                   approvals: source.approvals.isEmpty ? nil : source.approvals, warning: source.warning,
+                                                   yesNo: yesNo.yesNo && !change && source.approvals.isEmpty ? true : nil))
             if self.prefs.keepConversations { ConversationStore.shared.save(self.conversation) }
             self.askedAboutSelection = selected != nil
             let showCard = {

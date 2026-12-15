@@ -21,6 +21,8 @@ struct AskTurn: Codable, Identifiable, Equatable {
     var approvals: [Approval]?
     /// GLM was chosen but didn't answer, so a model on this Mac did: said on the answer.
     var warning: String?
+    /// The answer asks a yes/no question: the card shows Yes and No buttons (only on the last answer).
+    var yesNo: Bool?
 }
 
 /// A question and its follow-ups.
